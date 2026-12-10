@@ -34,24 +34,41 @@ impl Default for Config {
 }
 
 const TEMPLATE: &str = r#"; AndroidMusicDeck 配置
-; 改完保存即可，重启程序生效。
+; 改完保存即可，重启程序生效。也可以直接在界面里点设置改。
 
 [adb]
 ; adb 可执行文件路径。留空 = 自动探测：先找 exe 同目录的 adb\adb.exe，再找 PATH
-path =
+path = __ADB__
 
 ; 无线调试地址，形如 192.168.31.20:41234。留空 = 自动选第一个在线设备
-serial =
+serial = __SERIAL__
 
 ; 没有在线设备时，是否用 mDNS 自动发现手机的无线调试端口
-discover = true
+discover = __DISCOVER__
 
 ; 状态轮询间隔（毫秒），500 比较跟手，调大能省电
-poll_ms = 500
+poll_ms = __POLL__
 
 [window]
-always_on_top = true
+always_on_top = __ONTOP__
 "#;
+
+/// 按当前配置渲染整份 ini（注释保留）。
+pub fn render(cfg: &Config) -> String {
+    TEMPLATE
+        .replace("__ADB__", &cfg.adb)
+        .replace("__SERIAL__", &cfg.serial)
+        .replace("__DISCOVER__", if cfg.discover { "true" } else { "false" })
+        .replace("__POLL__", &cfg.poll_ms.to_string())
+        .replace("__ONTOP__", if cfg.always_on_top { "true" } else { "false" })
+}
+
+/// 覆盖写入 ini，返回写入的路径。
+pub fn save(cfg: &Config) -> std::io::Result<PathBuf> {
+    let path = ini_path();
+    std::fs::write(&path, render(cfg))?;
+    Ok(path)
+}
 
 pub fn exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -68,7 +85,7 @@ pub fn ini_path() -> PathBuf {
 pub fn load_or_create() -> Config {
     let path = ini_path();
     let Ok(text) = std::fs::read_to_string(&path) else {
-        let _ = std::fs::write(&path, TEMPLATE);
+        let _ = std::fs::write(&path, render(&Config::default()));
         eprintln!("[cfg] 未找到 config.ini，已生成模板：{}", path.display());
         return Config::default();
     };
@@ -81,34 +98,20 @@ pub fn load_or_create() -> Config {
                 bak.display()
             );
             let _ = std::fs::rename(&path, &bak);
-            let _ = std::fs::write(&path, TEMPLATE);
+            let _ = std::fs::write(&path, render(&Config::default()));
             Config::default()
         }
     }
 }
 
-/// 把 serial 写回 ini（保留其它行原样，只改 `serial =` 那一行）。
+/// 把连上的 serial 写回 ini（其余字段原样保留）。
 pub fn save_serial(serial: &str) {
-    let path = ini_path();
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return;
-    };
-    let mut out = String::with_capacity(text.len() + serial.len());
-    let mut replaced = false;
-    for line in text.lines() {
-        let t = line.trim_start();
-        if t.starts_with("serial") && t.contains('=') {
-            out.push_str(&format!("serial = {serial}\n"));
-            replaced = true;
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    if !replaced {
-        out.push_str(&format!("serial = {serial}\n"));
-    }
-    let _ = std::fs::write(path, out);
+    let mut cfg = std::fs::read_to_string(ini_path())
+        .ok()
+        .and_then(|s| parse(&s).ok())
+        .unwrap_or_default();
+    cfg.serial = serial.to_string();
+    let _ = save(&cfg);
 }
 
 /// 极简 INI 解析：只认 `[section]`、`key = value`、`;`/`#` 注释。

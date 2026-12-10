@@ -267,3 +267,153 @@ body,
   border-radius: 1px;
   transition: width 0.5s linear;
 }
+
+/* ---------- 右上角：状态点 + 设置齿轮 ---------- */
+.corner {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gear {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.gear:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- 设置面板 ---------- */
+.card.settings {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.s-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.s-back {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+.s-back:hover {
+  color: #fff;
+}
+.s-title {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.45);
+  text-transform: uppercase;
+}
+.s-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.s-label {
+  width: 52px;
+  flex: none;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+.s-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.35);
+  color: #f1f1f6;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  outline: none;
+}
+.s-input:focus {
+  border-color: rgba(255, 63, 116, 0.55);
+}
+.s-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 11px;
+  cursor: pointer;
+}
+.s-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.s-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: #fff;
+}
+.s-primary:hover {
+  background: var(--accent-hi);
+}
+.s-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+.s-check {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+}
+.s-check input {
+  accent-color: var(--accent);
+  width: 11px;
+  height: 11px;
+}
+.s-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.35);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: flex;
+  gap: 4px;
+}
+.s-chip {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 5px;
+  cursor: pointer;
+}
+.s-chip:hover {
+  color: #fff;
+  border-color: rgba(255, 63, 116, 0.5);
+}

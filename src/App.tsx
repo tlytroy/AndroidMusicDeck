@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
-import { EMPTY_SNAPSHOT, MOCK_SNAPSHOT, Snapshot, isTauri } from "./types";
+import Settings from "./components/Settings";
+import { Cfg, EMPTY_SNAPSHOT, MOCK_SNAPSHOT, Snapshot, isTauri } from "./types";
 
 export default function App() {
   const [snap, setSnap] = useState<Snapshot>(EMPTY_SNAPSHOT);
   const [online, setOnline] = useState(false);
   const [cover, setCover] = useState<string | null>(null);
+  const [cfg, setCfg] = useState<Cfg | null>(null);
+  const [view, setView] = useState<"player" | "settings">("player");
   const keyRef = useRef("");
   // 拖音量时，别让 500ms 一次的轮询把滑块拽回去
   const volGuard = useRef(0);
@@ -75,6 +78,23 @@ export default function App() {
     invoke("set_volume", { value }).catch(() => {});
   }, []);
 
+  // 打开设置时才读一次配置，读完再切视图，避免闪一下空表单
+  const openSettings = useCallback(() => {
+    if (!isTauri()) return;
+    invoke<Cfg>("get_config")
+      .then((c) => {
+        setCfg(c);
+        setView("settings");
+      })
+      .catch((e) => {
+        invoke("client_error", { msg: `cfg-err ${String(e)}` }).catch(() => {});
+      });
+  }, []);
+
+  if (view === "settings" && cfg) {
+    return <Settings cfg={cfg} onBack={() => setView("player")} />;
+  }
+
   return (
     <Player
       snap={snap}
@@ -82,6 +102,7 @@ export default function App() {
       cover={cover}
       onAction={send}
       onVolume={setVolume}
+      onSettings={openSettings}
     />
   );
 }

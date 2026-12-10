@@ -62,3 +62,12 @@ export const MOCK_SNAPSHOT: Snapshot = {
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export interface Cfg {
+  serial: string;
+  adb: string;
+  discover: boolean;
+  poll_ms: number;
+  always_on_top: boolean;
+  ini: string;
+}

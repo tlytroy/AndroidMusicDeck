@@ -151,6 +151,85 @@ fn quit(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+/// 设置面板要读的配置（含 ini 路径，方便用户知道改的是哪个文件）。
+#[derive(serde::Serialize)]
+struct CfgView {
+    serial: String,
+    adb: String,
+    discover: bool,
+    poll_ms: u64,
+    always_on_top: bool,
+    ini: String,
+}
+
+#[tauri::command]
+fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
+    let cfg = &state.cfg;
+    CfgView {
+        serial: state.adb.lock().unwrap().serial.clone(),
+        adb: cfg.adb.clone(),
+        discover: cfg.discover,
+        poll_ms: cfg.poll_ms,
+        always_on_top: cfg.always_on_top,
+        ini: config::ini_path().display().to_string(),
+    }
+}
+
+/// 保存设置：写 ini → 同步到两个 adb 句柄 → 立刻按新地址连一次。
+#[tauri::command]
+async fn save_config(
+    state: tauri::State<'_, Arc<AppState>>,
+    serial: String,
+    adb: Option<String>,
+    discover: Option<bool>,
+    poll_ms: Option<u64>,
+    always_on_top: Option<bool>,
+) -> Result<String, String> {
+    let old = state.cfg.clone();
+    let cfg = Config {
+        adb: adb.unwrap_or(old.adb),
+        serial: serial.clone(),
+        discover: discover.unwrap_or(old.discover),
+        poll_ms: poll_ms.unwrap_or(old.poll_ms).clamp(120, 10_000),
+        always_on_top: always_on_top.unwrap_or(old.always_on_top),
+    };
+    let path = config::save(&cfg).map_err(|e| e.to_string())?;
+
+    {
+        let mut a = state.adb.lock().unwrap();
+        a.serial = serial.clone();
+    }
+    {
+        let mut p = state.poll.lock().unwrap();
+        p.serial = serial.clone();
+    }
+    eprintln!("[cfg] 已保存到 {}，serial={serial:?}", path.display());
+
+    let st = state.inner().clone();
+    let ok = blocking(move || st.adb.lock().unwrap().ensure()).await?;
+    Ok(format!(
+        "{}|{ok}",
+        path.display()
+    ))
+}
+
+/// 扫描可连接的地址：在线设备 + mDNS 广播到的无线调试端口。
+#[tauri::command]
+async fn discover(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<String>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let adb = st.adb.lock().unwrap();
+        let mut out = adb.devices();
+        for addr in adb.mdns_services() {
+            if !out.contains(&addr) {
+                out.push(addr);
+            }
+        }
+        out
+    })
+    .await
+}
+
 fn show_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -371,6 +450,9 @@ pub fn run() {
             connect,
             devices,
             reconnect,
+            get_config,
+            save_config,
+            discover,
             artwork,
             client_error,
             quit

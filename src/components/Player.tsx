@@ -10,6 +10,7 @@ interface Props {
   cover: string | null;
   onAction: (action: string) => void;
   onVolume: (v: number) => void;
+  onSettings: () => void;
 }
 
 const fmt = (ms: number) => {
@@ -20,7 +21,7 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, online, cover, onAction, onVolume }: Props) {
+function Player({ snap, online, cover, onAction, onVolume, onSettings }: Props) {
   const { now } = snap;
   const hasTrack = Boolean(now.title);
 
@@ -46,10 +47,20 @@ function Player({ snap, online, cover, onAction, onVolume }: Props) {
             <div className="artist" data-tauri-drag-region>{artist}</div>
             <div className="meta" data-tauri-drag-region>{bits.join(" · ")}</div>
           </div>
-          <span
-            className={`dot ${now.playing ? "dot-playing" : ""}`}
-            title={now.state}
-          />
+          <div className="corner">
+            <span
+              className={`dot ${now.playing ? "dot-playing" : ""}`}
+              title={now.state}
+            />
+            <button className="gear" onClick={onSettings} aria-label="设置" title="设置">
+              <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden>
+                <path
+                  fill="currentColor"
+                  d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 4c0-.4 0-.8-.1-1.2l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2-1.2L16 3H8l-.5 2.6a8 8 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a8.6 8.6 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2 1.2L8 21h8l.5-2.6a8 8 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"
+                />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div className="controls">
