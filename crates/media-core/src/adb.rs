@@ -1,0 +1,149 @@
+//! ADB 进程封装：连接维护、快照、传控、音量。
+//!
+//! 只认一条铁律——**每条命令都要带 `-s <serial>`**，否则 adb server 会在多设备
+//! （USB + 无线）时返回 "more than one device"。
+
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use crate::parse::{parse_snapshot, smart_decode, Snapshot};
+
+#[derive(Debug, Clone)]
+pub struct Adb {
+    /// adb 可执行文件；Windows 上是 D:\platform-tools\adb.exe
+    pub exe: PathBuf,
+    /// 无线调试地址，形如 192.168.1.5:5555
+    pub serial: String,
+}
+
+impl Adb {
+    pub fn new(exe: impl Into<PathBuf>, serial: impl Into<String>) -> Self {
+        Self {
+            exe: exe.into(),
+            serial: serial.into(),
+        }
+    }
+
+    fn base(&self) -> Command {
+        let mut cmd = Command::new(&self.exe);
+        cmd.arg("-s").arg(&self.serial);
+        cmd.stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        cmd
+    }
+
+    /// 跑一条 shell 命令，返回解码后的输出。
+    pub fn shell(&self, script: &str) -> std::io::Result<String> {
+        let out = self.base().arg("shell").arg(script).output()?;
+        Ok(smart_decode(&out.stdout))
+    }
+
+    /// 设备是否在线（`adb -s X get-state`）
+    pub fn alive(&self) -> bool {
+        match self.base().arg("get-state").output() {
+            Ok(o) => String::from_utf8_lossy(&o.stdout).trim() == "device",
+            Err(_) => false,
+        }
+    }
+
+    /// 掉线就重连一次。
+    pub fn ensure(&self) -> bool {
+        if self.alive() {
+            return true;
+        }
+        let _ = Command::new(&self.exe)
+            .arg("connect")
+            .arg(&self.serial)
+            .output();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        self.alive()
+    }
+
+    /// 一次往返取全部状态：媒体会话 + 音量 + 开机时长。
+    pub fn snapshot(&self) -> std::io::Result<Snapshot> {
+        let text = self.shell(
+            "dumpsys media_session; echo @@VOL@@; \
+             cmd media_session volume --stream 3 --get; \
+             echo @@UP@@; cat /proc/uptime",
+        )?;
+        let mut snap = parse_snapshot(&text);
+        snap.now.connected = true;
+        Ok(snap)
+    }
+    /// 传控：play-pause / next / previous / play / pause / stop
+    pub fn dispatch(&self, action: &str) -> std::io::Result<()> {
+        debug_assert!(matches!(
+            action,
+            "play-pause" | "next" | "previous" | "play" | "pause" | "stop"
+        ));
+        self.base()
+            .arg("shell")
+            .arg(format!("cmd media_session dispatch {action}"))
+            .output()?;
+        Ok(())
+    }
+
+    /// 读当前媒体音量（index, max）。
+    pub fn volume(&self) -> std::io::Result<(i32, i32)> {
+        let out = self.shell("cmd media_session volume --stream 3 --get")?;
+        let (cur, max) = crate::parse::parse_volume(&out);
+        Ok(if max > 0 { (cur, max) } else { (0, 150) })
+    }
+
+    /// 调音量。
+    ///
+    /// 注意：`cmd media_session volume --stream 3 --set N` 在这台机器上
+    /// **打印成功但不生效**（AudioService 拒绝 shell 直接设值），所以改走
+    /// `input keyevent 24/25`，一次按键 = 一个音量档；档位大小因机型不同
+    /// （这台是 10/档，范围 0..150），第一次按键后用实测差值反推。
+    pub fn set_volume(&self, value: i32) -> std::io::Result<()> {
+        let target = value.clamp(0, 150);
+        let mut step = 10i32;
+        for _ in 0..3 {
+            let (cur, _max) = self.volume()?;
+            let delta = target - cur;
+            if delta.abs() <= step / 2 {
+                return Ok(());
+            }
+            let n = ((delta as f64) / (step as f64)).round() as i32;
+            if n == 0 {
+                return Ok(());
+            }
+            let n = n.abs().min(20);
+            let key = if delta > 0 { 24 } else { 25 };
+            let codes = std::iter::repeat(key.to_string())
+                .take(n as usize)
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.shell(&format!("input keyevent {codes}"))?;
+            let (now, _max) = self.volume()?;
+            let moved = (now - cur).abs();
+            if moved > 0 {
+                step = (moved / n).max(1);
+            }
+        }
+        Ok(())
+    }
+
+    /// `adb devices -l` 里所有在线 serial。
+    pub fn devices(&self) -> Vec<String> {
+        let Ok(o) = Command::new(&self.exe).arg("devices").output() else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .skip(1)
+            .filter_map(|l| {
+                let mut it = l.split_whitespace();
+                let serial = it.next()?;
+                let state = it.next()?;
+                (state == "device").then(|| serial.to_string())
+            })
+            .collect()
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "media-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ADB MediaSession bridge for Android: state, transport control, volume, artwork"
+
+[dependencies]
+encoding_rs = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "2.10"
+base64 = "0.22"
+
+[[bin]]
+name = "probe"
+path = "src/bin/probe.rs"

@@ -1,0 +1,16 @@
+# Tauri 在 Windows 上官方只保证 MSVC，这台机器没有 VS Build Tools，
+# 所以走 LLVM-MinGW + rust 的 gnullvm 目标（专为 clang/LLVM-MinGW 设计，
+# 不需要 GCC 的 libgcc.a；x86_64-pc-windows-gnu 会因为找不到 -lgcc / -lgcc_eh 链接失败）。
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"
+ar = "x86_64-w64-mingw32-ar"
+
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+
+[net]
+retry = 3
+git-fetch-with-cli = true
