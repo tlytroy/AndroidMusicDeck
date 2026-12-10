@@ -1,18 +1,25 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Cfg } from "../types";
+import type { Cfg, DeviceStatus } from "../types";
+import DeviceDiag from "./DeviceDiag";
 
 interface Props {
   cfg: Cfg;
+  device: DeviceStatus;
   onBack: () => void;
+  onCover: (file: File) => void | Promise<void>;
+  onClearCover: () => void;
+  hasCover: boolean;
 }
 
 /** 设置面板：临时占满卡片，改完点保存写回 exe 同目录的 config.ini */
-export default function Settings({ cfg, onBack }: Props) {
+export default function Settings({ cfg, device, onBack, onCover, onClearCover, hasCover }: Props) {
   const [serial, setSerial] = useState(cfg.serial);
   const [adb, setAdb] = useState(cfg.adb);
   const [discover, setDiscover] = useState(cfg.discover);
   const [onTop, setOnTop] = useState(cfg.always_on_top);
+  const [snap, setSnap] = useState(cfg.snap);
+  const [autohide, setAutohide] = useState(cfg.autohide);
   const [cands, setCands] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,6 +98,28 @@ export default function Settings({ cfg, onBack }: Props) {
           />
         </div>
 
+        <div className="s-row">
+          <span className="s-label">封面</span>
+          <label className="s-btn s-file">
+            选图片
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onCover(f);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+          <button className="s-btn" disabled={!hasCover} onClick={onClearCover}>
+            清除
+          </button>
+          <span className="s-note">也可以直接把图片拖进窗口，自动裁成正方形</span>
+        </div>
+
+        <DeviceDiag device={device} />
+
         <div className="s-foot">
           <label className="s-check">
             <input type="checkbox" checked={discover} onChange={(e) => setDiscover(e.target.checked)} />
@@ -99,6 +128,14 @@ export default function Settings({ cfg, onBack }: Props) {
           <label className="s-check">
             <input type="checkbox" checked={onTop} onChange={(e) => setOnTop(e.target.checked)} />
             置顶
+          </label>
+          <label className="s-check" title="拖到屏幕边缘 16px 内自动贴边">
+            <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
+            吸附
+          </label>
+          <label className="s-check" title="贴边后鼠标移开就缩进屏幕，只留一条边">
+            <input type="checkbox" checked={autohide} onChange={(e) => setAutohide(e.target.checked)} />
+            贴边隐藏
           </label>
           <span className="s-note">
             {cands.length > 0

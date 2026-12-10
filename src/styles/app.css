@@ -165,7 +165,11 @@ body,
   margin-top: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+  /* 这一行固定元素太多：按钮组 + 路由文字 + 音量，必须允许压缩，
+     否则会把滑块挤出卡片右边，看起来就像"整个 UI 被拉伸了" */
+  min-width: 0;
+  overflow: hidden;
 }
 
 .btn {
@@ -206,7 +210,9 @@ body,
 /* ---------- 音量 ---------- */
 
 .volume {
-  margin-left: auto;
+  margin-left: 0;
+  flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -220,7 +226,7 @@ body,
 .volume-slider {
   -webkit-appearance: none;
   appearance: none;
-  width: 104px;
+  width: 100px;
   height: 3px;
   border-radius: 2px;
   outline: none;
@@ -427,4 +433,120 @@ body,
 .s-btn:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.s-file {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.s-file input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ---------- 电量角标（主窗口右上） ---------- */
+.bat {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-dim, #b9b7c4);
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.bat-bolt {
+  font-size: 10px;
+  font-style: normal;
+  color: var(--text-faint, #7b7888);
+}
+
+/* 音量条前面的空白：把电量和输出设备放这儿，别都挤在右上角 */
+.gap { flex: 1 1 auto; min-width: 6px; }
+
+.route {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--text-faint, #7b7888);
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bat { flex: 0 0 auto; }
+
+/* ---------- 设置页里的设备诊断 ---------- */
+.diag {
+  margin-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding-top: 8px;
+  max-height: 150px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.diag > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim, #b9b7c4);
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.diag > summary::-webkit-details-marker { display: none; }
+.diag > summary::before { content: "▸ "; color: var(--accent, #ff375f); }
+.diag[open] > summary::before { content: "▾ "; }
+.d-hint { color: var(--text-faint, #7b7888); font-size: 11px; }
+.d-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  padding-left: 12px;
+}
+.d-k { color: var(--text-faint, #7b7888); flex: 0 0 auto; }
+.d-v {
+  color: var(--text, #eceaf2);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.d-warn { color: #ffb86b; }
+
+.hover-wrap { position: absolute; inset: 0; }
+
+/* ---------- 左侧标记（不放封面时的 App 图标） ---------- */
+.mark {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  border-radius: 16px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  color: #55535f;
+  background: linear-gradient(160deg, #24242c, #17171d);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: color 0.35s ease, border-color 0.35s ease, background 0.35s ease;
+}
+.mark-on {
+  color: var(--accent, #ff375f);
+  border-color: rgba(255, 55, 95, 0.28);
+  background: linear-gradient(160deg, #2a1b22, #1a1418);
+}
+.mark-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 120%, rgba(255, 55, 95, 0.85), transparent 68%);
+  pointer-events: none;
+  transition: opacity 0.4s ease;
 }

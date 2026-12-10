@@ -1,9 +1,9 @@
 pub mod adb;
-pub mod artwork;
+pub mod device;
 pub mod parse;
 
 pub use adb::Adb;
-pub use artwork::Artwork;
+pub use device::{Battery, DeviceStatus, Fresh, Plug, Route, RouteKind, Wifi};
 pub use parse::{parse_media, parse_snapshot, parse_volume, smart_decode, NowPlaying, Snapshot};
 
 /// 常见 adb 位置猜测（Windows / Linux / macOS）。

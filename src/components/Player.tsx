@@ -1,16 +1,17 @@
 import { memo } from "react";
-import type { Snapshot } from "../types";
+import type { DeviceStatus, Snapshot } from "../types";
+import { codecLine, routeFull, routeName } from "../types";
 import AlbumArt from "./AlbumArt";
-import ProgressBar from "./ProgressBar";
 import VolumeControl from "./VolumeControl";
 
 interface Props {
   snap: Snapshot;
+  device: DeviceStatus;
   online: boolean;
   cover: string | null;
+  hint: string;
   onAction: (action: string) => void;
   onVolume: (v: number) => void;
-  onSettings: () => void;
 }
 
 const fmt = (ms: number) => {
@@ -21,15 +22,19 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, online, cover, onAction, onVolume, onSettings }: Props) {
+function Player({ snap, device, online, cover, hint, onAction, onVolume }: Props) {
   const { now } = snap;
   const hasTrack = Boolean(now.title);
 
+  const codecLabel = codecLine(device);
   const title = hasTrack ? now.title : online ? "手机没有在播放" : "未连接";
   const artist = hasTrack ? now.artist : online ? "在手机上按一下播放，这里会跟上" : "检查无线调试是否还连着";
 
+
   const bits: string[] = [];
   if (now.app) bits.push(now.app);
+  const where = routeName(device);
+  if (where && where !== "—") bits.push(where);
   if (now.album && now.album !== now.title) bits.push(now.album);
   const pos = fmt(now.position_ms);
   if (pos) bits.push(pos);
@@ -45,21 +50,43 @@ function Player({ snap, online, cover, onAction, onVolume, onSettings }: Props) 
           <div className="text" data-tauri-drag-region>
             <div className="title" data-tauri-drag-region>{title}</div>
             <div className="artist" data-tauri-drag-region>{artist}</div>
-            <div className="meta" data-tauri-drag-region>{bits.join(" · ")}</div>
+            <div
+              className="meta"
+              data-tauri-drag-region
+              title={[now.album, routeFull(device)].filter(Boolean).join(" · ")}
+            >
+              {bits.join(" · ")}
+            </div>
           </div>
           <div className="corner">
-            <span
-              className={`dot ${now.playing ? "dot-playing" : ""}`}
-              title={now.state}
-            />
-            <button className="gear" onClick={onSettings} aria-label="设置" title="设置">
-              <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden>
-                <path
-                  fill="currentColor"
-                  d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm9 4c0-.4 0-.8-.1-1.2l2-1.6-2-3.4-2.4 1a8 8 0 0 0-2-1.2L16 3H8l-.5 2.6a8 8 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a8.6 8.6 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a8 8 0 0 0 2 1.2L8 21h8l.5-2.6a8 8 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"
-                />
-              </svg>
-            </button>
+            {device.battery.level != null && (
+              <span
+                className="bat"
+                title={[
+                  `电量 ${device.battery.level}%`,
+                  device.battery.charging ? "充电中" : "未充电",
+                  device.battery.temp_c != null ? `${device.battery.temp_c.toFixed(1)} ℃` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              >
+                <svg className="bat-icon" viewBox="0 0 20 12" width="15" height="9" aria-hidden>
+                  <rect x="0.6" y="0.6" width="16" height="10.8" rx="2.6" fill="none" stroke="currentColor" strokeWidth="1.1" opacity="0.55" />
+                  <rect x="17.4" y="4" width="2" height="4" rx="1" fill="currentColor" opacity="0.45" />
+                  <rect
+                    x="2.2"
+                    y="2.2"
+                    width={Math.max(0.5, 12.8 * ((device.battery.level ?? 0) / 100))}
+                    height="7.6"
+                    rx="1.6"
+                    fill="currentColor"
+                    opacity={device.battery.charging ? 0.95 : 0.7}
+                  />
+                </svg>
+                {device.battery.charging && <i className="bat-bolt" aria-hidden>⚡</i>}
+                {device.battery.level}%
+              </span>
+            )}
           </div>
         </div>
 
@@ -92,11 +119,19 @@ function Player({ snap, online, cover, onAction, onVolume, onSettings }: Props) 
             </svg>
           </button>
 
+          <div className="gap" />
+
+          {codecLabel && (
+            <span className="route" title={routeFull(device)}>
+              {codecLabel}
+            </span>
+          )}
+
           <VolumeControl value={snap.volume} max={snap.volume_max} onChange={onVolume} />
         </div>
 
-        <ProgressBar position={now.position_ms} duration={snap.duration_ms ?? 0} />
       </div>
+      {hint && <div className="hint">{hint}</div>}
     </div>
   );
 }

@@ -51,6 +51,43 @@ impl Adb {
         }
     }
 
+    /// 一次取回手机状态：电量 / 音频路由 / Wi-Fi。
+    ///
+    /// `dumpsys audio`（180 KB）和 `dumpsys bluetooth_manager`（235 KB）都必须切片，
+    /// 只取需要的那几行，否则每轮 poll 就是几百 KB 文本 —— 见 `docs/ARCHITECTURE.md` 2.1。
+    pub fn device_snapshot(
+        &self,
+        model: bool,
+        battery: bool,
+        route: bool,
+        wifi: bool,
+    ) -> std::io::Result<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if model {
+            parts.push(
+                "getprop ro.product.marketname; getprop ro.product.model; echo @@MDL@@".into(),
+            );
+        }
+        if battery {
+            parts.push("dumpsys battery".into());
+        }
+        if route {
+            parts.push("echo @@BAT@@".into());
+            // STREAM_MUSIC 段：从 "^- STREAM_MUSIC:" 到下一个 "^- STREAM_"
+            parts.push(
+                "dumpsys audio | awk '/^- STREAM_MUSIC:/{f=1;next} f&&/^- STREAM_/{exit} f'".into(),
+            );
+            parts.push("echo @@AUD@@".into());
+            parts.push("dumpsys bluetooth_manager | awk '/^    Active: /{if(!a){a=1;print}} /A2dpStateMachine for /{act=index($0,\"(Active)\")>0} act && /mCodecConfig:/ && !c {print; c=1}'".into());
+            parts.push("echo @@BT@@".into());
+        }
+        if wifi {
+            parts.push("cmd wifi status".into());
+        }
+        let script = parts.join("; ");
+        self.shell(&script)
+    }
+
     /// 掉线就重连一次。
     pub fn ensure(&self) -> bool {
         if self.alive() {

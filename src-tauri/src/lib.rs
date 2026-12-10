@@ -8,12 +8,15 @@
 //! 两者各自一把锁，点击不必等轮询跑完。
 
 mod config;
+mod geometry;
+mod scheduler;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use config::Config;
+use media_core::device::DeviceStatus;
 use media_core::{guess_adb, Adb, Snapshot};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -22,13 +25,17 @@ use tauri::{Emitter, Manager};
 /// 单实例闸门：第一个进程占住这个端口，后续进程把「显示」信号发过来就退出。
 const INSTANCE_PORT: u16 = 47654;
 
-struct AppState {
+pub(crate) struct AppState {
     /// 控制通道（按键、音量、连接）
     adb: Mutex<Adb>,
     /// 轮询通道，独占一把锁，避免点击被一轮轮的快照堵住
     poll: Mutex<Adb>,
     /// 最近一次成功快照
     last: Mutex<Option<Snapshot>>,
+    /// 手机状态（电量/路由/Wi-Fi），由 scheduler 写入，供前端冷启动时直接取
+    device: Mutex<DeviceStatus>,
+    /// 窗口几何偏好（吸附/贴边隐藏/鼠标悬停），由 geometry 线程消费
+    geom: Arc<Mutex<geometry::GeomPrefs>>,
     /// 启动时读到的配置（只读）
     cfg: Config,
 }
@@ -122,21 +129,44 @@ async fn reconnect(state: tauri::State<'_, Arc<AppState>>) -> Result<String, Str
     }
 }
 
-/// 封面 + 时长：只补 dumpsys 里没有的东西，失败就返回 None，UI 自己退化。
+/// 用户自己拖进来的封面：存成 exe 目录下的 cover.png。
+/// 不联网、不从手机取图，纯粹本地文件。
+fn cover_path() -> PathBuf {
+    config::exe_dir().join("cover.png")
+}
+
+/// 取当前封面（data URL），没有就是 None
 #[tauri::command]
-async fn artwork(title: String, artist: String) -> Result<Option<media_core::Artwork>, String> {
-    blocking(move || {
-        let r = media_core::artwork::lookup(&title, &artist);
-        eprintln!(
-            "[art] {} / {} -> dur={:?} cover_len={:?}",
-            title,
-            artist,
-            r.as_ref().map(|a| a.duration_ms),
-            r.as_ref().and_then(|a| a.cover.as_ref().map(|c| c.len()))
-        );
-        r
-    })
-    .await
+fn cover() -> Option<String> {
+    use base64::Engine;
+    let bytes = std::fs::read(cover_path()).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+/// 存封面：前端已经用 canvas 居中裁成正方形，这里只负责落盘
+#[tauri::command]
+fn set_cover(data_url: String) -> Result<(), String> {
+    use base64::Engine;
+    let b64 = data_url
+        .split_once("base64,")
+        .map(|(_, b)| b)
+        .ok_or("不是 data URL")?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .map_err(|e| e.to_string())?;
+    std::fs::write(cover_path(), bytes).map_err(|e| e.to_string())?;
+    eprintln!("[cover] 已保存 {} 字节", b64.len());
+    Ok(())
+}
+
+/// 清除封面，回到默认占位图
+#[tauri::command]
+fn clear_cover() -> Result<(), String> {
+    let _ = std::fs::remove_file(cover_path());
+    Ok(())
 }
 
 /// 前端 JS 报错转发到 stderr，方便在没有 devtools 的时候定位
@@ -159,7 +189,23 @@ struct CfgView {
     discover: bool,
     poll_ms: u64,
     always_on_top: bool,
+    snap: bool,
+    autohide: bool,
     ini: String,
+}
+
+
+/// 前端冷启动时先取一次缓存，不用等 scheduler 下一次 emit。
+
+/// 前端把 mouseenter/mouseleave 同步过来，贴边隐藏靠它判断"鼠标还在不在"。
+#[tauri::command]
+fn hover(state: tauri::State<'_, Arc<AppState>>, on: bool) {
+    state.geom.lock().unwrap().hover = on;
+}
+
+#[tauri::command]
+fn device_status(state: tauri::State<'_, Arc<AppState>>) -> DeviceStatus {
+    state.device.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -171,8 +217,23 @@ fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
         discover: cfg.discover,
         poll_ms: cfg.poll_ms,
         always_on_top: cfg.always_on_top,
+        snap: cfg.snap,
+        autohide: cfg.autohide,
         ini: config::ini_path().display().to_string(),
     }
+}
+
+/// 设置页内容比播放器高，切过去时把窗口撑高，回来再收回去。
+/// 播放器固定 424×148，设置页 424×320（够放下全部行 + 折叠的诊断区）。
+#[tauri::command]
+fn resize_for(view: String, window: tauri::WebviewWindow) -> Result<(), String> {
+    let (w, h) = match view.as_str() {
+        "settings" => (424.0, 322.0),
+        _ => (424.0, 148.0),
+    };
+    window
+        .set_size(tauri::LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())
 }
 
 /// 保存设置：写 ini → 同步到两个 adb 句柄 → 立刻按新地址连一次。
@@ -184,6 +245,8 @@ async fn save_config(
     discover: Option<bool>,
     poll_ms: Option<u64>,
     always_on_top: Option<bool>,
+    snap: Option<bool>,
+    autohide: Option<bool>,
 ) -> Result<String, String> {
     let old = state.cfg.clone();
     let cfg = Config {
@@ -192,8 +255,17 @@ async fn save_config(
         discover: discover.unwrap_or(old.discover),
         poll_ms: poll_ms.unwrap_or(old.poll_ms).clamp(120, 10_000),
         always_on_top: always_on_top.unwrap_or(old.always_on_top),
+        snap: snap.unwrap_or(old.snap),
+        autohide: autohide.unwrap_or(old.autohide),
     };
     let path = config::save(&cfg).map_err(|e| e.to_string())?;
+
+    // 几何偏好立即生效，不用重启
+    {
+        let mut g = state.geom.lock().unwrap();
+        g.snap = cfg.snap;
+        g.autohide = cfg.autohide;
+    }
 
     {
         let mut a = state.adb.lock().unwrap();
@@ -255,6 +327,12 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
     match id {
         "quit" => app.exit(0),
         "show" => show_window(app),
+        "settings" => {
+            show_window(app);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.emit("open-settings", ());
+            }
+        }
         "prev" | "toggle" | "next" => {
             let action = match id {
                 "prev" => "previous",
@@ -288,9 +366,13 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let prev = MenuItem::with_id(app, "prev", "上一首", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "播放 / 暂停", true, None::<&str>)?;
     let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let recon = MenuItem::with_id(app, "reconnect", "重新连接手机", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &prev, &toggle, &next, &recon, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show, &prev, &toggle, &next, &settings, &recon, &quit_item],
+    )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("AndroidMusicDeck")
@@ -378,6 +460,12 @@ pub fn run() {
                 adb: Mutex::new(adb),
                 poll: Mutex::new(poll_adb),
                 last: Mutex::new(None),
+                device: Mutex::new(DeviceStatus::default()),
+                geom: Arc::new(Mutex::new(geometry::GeomPrefs {
+                    snap: cfg.snap,
+                    autohide: cfg.autohide,
+                    hover: false,
+                })),
                 cfg: cfg.clone(),
             });
             app.manage(state.clone());
@@ -386,8 +474,24 @@ pub fn run() {
                 let _ = w.set_always_on_top(cfg.always_on_top);
             }
 
+            if std::env::var("DECK_VIEW").map(|v| v == "settings").unwrap_or(false) {
+                let _ = app.emit("open-settings", ());
+            }
+
             build_tray(app.handle())?;
             eprintln!("[app] 托盘已建立");
+
+            // 窗口几何：贴边吸附 / 贴边隐藏
+            geometry::spawn(app.handle().clone(), state.geom.clone());
+
+            // 手机状态轮询（电量/路由/Wi-Fi），独立线程 + 独立 adb 句柄
+            // 注意：std::sync::Mutex 不可重入，两次 lock 写在一行会直接死锁（踩过）
+            let (dev_exe, dev_serial) = {
+                let a = state.adb.lock().unwrap();
+                (a.exe.clone(), a.serial.clone())
+            };
+            let dev_adb = Adb::new(dev_exe, dev_serial);
+            scheduler::spawn(app.handle().clone(), dev_adb, state.clone());
 
             // 状态轮询线程（在自己的线程里，不碰 UI 线程）
             let handle = app.handle().clone();
@@ -445,6 +549,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            device_status,
+            hover,
             dispatch,
             set_volume,
             connect,
@@ -452,8 +558,11 @@ pub fn run() {
             reconnect,
             get_config,
             save_config,
+            resize_for,
             discover,
-            artwork,
+            cover,
+            set_cover,
+            clear_cover,
             client_error,
             quit
         ])

@@ -19,6 +19,10 @@ pub struct Config {
     pub poll_ms: u64,
     /// 窗口是否置顶
     pub always_on_top: bool,
+    /// 拖到屏幕边缘时自动吸附（16 px 内）
+    pub snap: bool,
+    /// 吸附后鼠标离开就缩进屏幕边缘，只留一条可回拉的边
+    pub autohide: bool,
 }
 
 impl Default for Config {
@@ -29,6 +33,8 @@ impl Default for Config {
             discover: true,
             poll_ms: 500,
             always_on_top: true,
+            snap: true,
+            autohide: false,
         }
     }
 }
@@ -61,6 +67,8 @@ pub fn render(cfg: &Config) -> String {
         .replace("__DISCOVER__", if cfg.discover { "true" } else { "false" })
         .replace("__POLL__", &cfg.poll_ms.to_string())
         .replace("__ONTOP__", if cfg.always_on_top { "true" } else { "false" })
+        .replace("__SNAP__", if cfg.snap { "true" } else { "false" })
+        .replace("__AUTOHIDE__", if cfg.autohide { "true" } else { "false" })
 }
 
 /// 覆盖写入 ini，返回写入的路径。
@@ -151,6 +159,8 @@ fn parse(text: &str) -> Result<Config, String> {
             "window.always_on_top" | "window.ontop" => {
                 cfg.always_on_top = parse_bool(val, &full)?
             }
+            "window.snap" => cfg.snap = parse_bool(val, &full)?,
+            "window.autohide" | "window.auto_hide" => cfg.autohide = parse_bool(val, &full)?,
             // 未知字段静默忽略：老配置遇到新版本时不该报错
             _ => {}
         }

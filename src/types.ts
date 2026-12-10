@@ -18,7 +18,6 @@ export interface Snapshot {
   volume_max: number;
   uptime_ms: number;
   /** 在线补出来的时长（毫秒）；0 = 还不知道，进度条不渲染 */
-  duration_ms?: number;
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = {
@@ -69,5 +68,145 @@ export interface Cfg {
   discover: boolean;
   poll_ms: number;
   always_on_top: boolean;
+  /** 拖到屏幕边缘 16px 内自动吸附 */
+  snap: boolean;
+  /** 贴边后鼠标移开自动缩进屏幕 */
+  autohide: boolean;
   ini: string;
 }
+
+/* ---------------- 手机本机状态（FR-1..FR-3） ---------------- */
+
+export type Plug = "none" | "ac" | "usb" | "wireless" | "multiple";
+
+export interface Battery {
+  level: number | null;
+  charging: boolean | null;
+  plug: Plug;
+  temp_c: number | null;
+  voltage_mv: number | null;
+}
+
+export type RouteKind = "unknown" | "speaker" | "headset" | "bt_a2dp" | "ble" | "usb";
+
+export interface A2dp {
+  codec: string;
+  sample_rate: number | null;
+  bits: number | null;
+  channels: number | null;
+}
+
+export interface RouteInfo {
+  kind: RouteKind;
+  device_name: string | null;
+  a2dp: A2dp | null;
+  bt_active_but_not_routing: boolean;
+}
+
+export interface Wifi {
+  connected: boolean;
+  ssid: string | null;
+  rssi: number | null;
+  freq_mhz: number | null;
+  link_mbps: number | null;
+  standard: string | null;
+}
+
+export interface DeviceStatus {
+  model: string | null;
+  battery: Battery;
+  route: RouteInfo;
+  wifi: Wifi;
+}
+
+export const EMPTY_DEVICE: DeviceStatus = {
+  model: null,
+  battery: { level: null, charging: null, plug: "none", temp_c: null, voltage_mv: null },
+  route: {
+    kind: "unknown",
+    device_name: null,
+    a2dp: null,
+    bt_active_but_not_routing: false,
+  },
+  wifi: { connected: false, ssid: null, rssi: null, freq_mhz: null, link_mbps: null, standard: null },
+};
+
+/** 只给名字：蓝牙→耳机名，外放→手机型号。 */
+export function routeName(d: DeviceStatus): string {
+  const r = d.route;
+  switch (r.kind) {
+    case "bt_a2dp":
+    case "ble":
+      return r.device_name ?? "蓝牙设备";
+    case "headset":
+      return "有线耳机";
+    case "usb":
+      return "USB 音频";
+    case "speaker":
+      return d.model ?? "扬声器";
+    default:
+      return d.model ?? "—";
+  }
+}
+
+/** 只给编码与规格：LDAC 96k/32b（非蓝牙为空串）。 */
+export function codecLine(d: DeviceStatus): string {
+  const a = d.route.a2dp;
+  if (!a) return "";
+  const rate = a.sample_rate ? `${Math.round(a.sample_rate / 1000)}k` : "";
+  const depth = a.bits ? `${a.bits}b` : "";
+  const spec = [rate, depth].filter(Boolean).join("/");
+  return [a.codec, spec].filter(Boolean).join(" ");
+}
+
+/** 主窗口/封面角标用的短标签。 */
+export function routeShort(d: DeviceStatus): string {
+  const r = d.route;
+  switch (r.kind) {
+    case "bt_a2dp":
+    case "ble": {
+      const name = r.device_name ?? "蓝牙设备";
+      return r.a2dp?.codec ? `${name} · ${r.a2dp.codec}` : name;
+    }
+    case "headset":
+      return "有线耳机";
+    case "usb":
+      return "USB 音频";
+    case "speaker":
+      // 不外放时写手机型号，比"扬声器"更有信息量
+      return d.model ?? "扬声器";
+    default:
+      return d.model ?? "—";
+  }
+}
+
+/** 主界面第二行用的紧凑写法：名字 · 编码 96k/32b（详细版权在 tooltip 里） */
+export function routeLine(d: DeviceStatus): string {
+  const r = d.route;
+  const bits = [routeShort(d)];
+  if (r.a2dp) {
+    const a = r.a2dp;
+    const rate = a.sample_rate ? `${Math.round(a.sample_rate / 1000)}k` : null;
+    const depth = a.bits ? `${a.bits}b` : null;
+    const spec = [rate, depth].filter(Boolean).join("/");
+    if (spec) bits.push(spec);
+  }
+  return bits.join(" · ");
+}
+
+export function routeFull(d: DeviceStatus): string {
+  const r = d.route;
+  const bits = [routeShort(d)];
+  if (r.a2dp) {
+    const a = r.a2dp;
+    const spec = [
+      a.sample_rate ? `${(a.sample_rate / 1000).toFixed(1)} kHz` : null,
+      a.bits ? `${a.bits} bit` : null,
+      a.channels === 2 ? "立体声" : a.channels === 1 ? "单声道" : null,
+    ].filter(Boolean);
+    if (spec.length) bits.push(spec.join(" / "));
+  }
+  if (r.bt_active_but_not_routing) bits.push("（蓝牙在线但未走蓝牙）");
+  return bits.join(" · ");
+}
+
