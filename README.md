@@ -1,10 +1,10 @@
-# PhoneDeck · Android 音乐遥控器
+# AndroidMusicDeck · Android 音乐遥控器
 
 > 手机负责播放，电脑负责显示和控制。Windows 桌面上的一个小卡片，遥控 Android 手机里正在放的音乐。
 >
 > **手机不装任何 App**，靠 Android 自带的无线调试（Wireless ADB）说话。
 
-![PhoneDeck](screenshots/live.png)
+![AndroidMusicDeck](screenshots/live.png)
 
 ---
 
@@ -66,8 +66,8 @@ pnpm install
 pnpm exec vite build
 
 # 2. 桌面程序（界面已打进 exe，不需要 dev server）
-cargo build --release --target x86_64-pc-windows-gnullvm -p phonedeck
-# 产物：target/x86_64-pc-windows-gnullvm/release/phonedeck.exe
+cargo build --release --target x86_64-pc-windows-gnullvm -p androidmusicdeck
+# 产物：target/x86_64-pc-windows-gnullvm/release/androidmusicdeck.exe
 ```
 
 ## 连接手机

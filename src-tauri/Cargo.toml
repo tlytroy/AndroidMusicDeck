@@ -1,12 +1,12 @@
 [package]
-name = "phonedeck"
+name = "androidmusicdeck"
 version = "0.1.0"
 edition = "2021"
 description = "Control the music playing on your Android phone from a tiny Windows widget"
 license = "MIT"
 
 [lib]
-name = "phonedeck_lib"
+name = "androidmusicdeck_lib"
 # Tauri 模板默认写 ["staticlib", "cdylib", "rlib"]（给 Android/iOS 用）。
 # 桌面 + Windows GNU 目标下 cdylib 会把十万多个符号全导出，
 # 直接链接报 `too many exported symbols (got 102466, max 65535)`，所以桌面只用 rlib。
