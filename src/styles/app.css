@@ -315,6 +315,7 @@ body,
 .close {
   width: 18px;
   height: 18px;
+  background: rgba(255, 255, 255, 0.06);
   padding: 0;
   line-height: 0;
   flex: 0 0 auto;
