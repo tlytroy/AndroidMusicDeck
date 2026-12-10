@@ -17,6 +17,7 @@ export default function Settings({ cfg, device, onBack }: Props) {
   const [onTop, setOnTop] = useState(cfg.always_on_top);
   const [snap, setSnap] = useState(cfg.snap);
   const [autohide, setAutohide] = useState(cfg.autohide);
+  const [autostart, setAutostart] = useState(cfg.autostart);
   const [cands, setCands] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -54,6 +55,9 @@ export default function Settings({ cfg, device, onBack }: Props) {
         adb,
         discover,
         alwaysOnTop: onTop,
+        snap,
+        autohide,
+        autostart,
       });
       const ok = String(r).split("|")[1] === "true";
       if (ok) {
@@ -126,6 +130,10 @@ export default function Settings({ cfg, device, onBack }: Props) {
           <label className="s-check" title="贴边后鼠标移开就缩进屏幕，只留一条边">
             <input type="checkbox" checked={autohide} onChange={(e) => setAutohide(e.target.checked)} />
             贴边隐藏
+          </label>
+          <label className="s-check" title="登录系统后自动运行，启动时只进托盘不弹窗">
+            <input type="checkbox" checked={autostart} onChange={(e) => setAutostart(e.target.checked)} />
+            开机自启
           </label>
           <span className="s-note">
             {cands.length > 0

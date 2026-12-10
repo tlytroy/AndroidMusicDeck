@@ -23,6 +23,8 @@ pub struct Config {
     pub snap: bool,
     /// 吸附后鼠标离开就缩进屏幕边缘，只留一条可回拉的边
     pub autohide: bool,
+    /// 开机自动启动（Windows 写 HKCU Run；Linux 写 ~/.config/autostart）
+    pub autostart: bool,
     /// 上次的窗口位置（自动记录）
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -38,6 +40,7 @@ impl Default for Config {
             always_on_top: true,
             snap: true,
             autohide: false,
+            autostart: false,
             x: None,
             y: None,
         }
@@ -85,6 +88,7 @@ pub fn render(cfg: &Config) -> String {
         .replace("__ONTOP__", if cfg.always_on_top { "true" } else { "false" })
         .replace("__SNAP__", if cfg.snap { "true" } else { "false" })
         .replace("__AUTOHIDE__", if cfg.autohide { "true" } else { "false" })
+        .replace("__AUTOSTART__", if cfg.autostart { "true" } else { "false" })
         .replace("__X__", &cfg.x.map(|v| v.to_string()).unwrap_or_default())
         .replace("__Y__", &cfg.y.map(|v| v.to_string()).unwrap_or_default())
 }
@@ -181,6 +185,7 @@ fn parse(text: &str) -> Result<Config, String> {
             "window.y" => cfg.y = val.trim().parse::<i32>().ok(),
             "window.snap" => cfg.snap = parse_bool(val, &full)?,
             "window.autohide" | "window.auto_hide" => cfg.autohide = parse_bool(val, &full)?,
+            "app.autostart" | "app.auto_start" => cfg.autostart = parse_bool(val, &full)?,
             // 未知字段静默忽略：老配置遇到新版本时不该报错
             _ => {}
         }

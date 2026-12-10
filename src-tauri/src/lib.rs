@@ -8,6 +8,7 @@
 //! 两者各自一把锁，点击不必等轮询跑完。
 
 mod config;
+mod autostart;
 mod geometry;
 mod scheduler;
 
@@ -191,6 +192,7 @@ struct CfgView {
     always_on_top: bool,
     snap: bool,
     autohide: bool,
+    autostart: bool,
     ini: String,
 }
 
@@ -219,6 +221,7 @@ fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
         always_on_top: cfg.always_on_top,
         snap: cfg.snap,
         autohide: cfg.autohide,
+        autostart: cfg.autostart,
         ini: config::ini_path().display().to_string(),
     }
 }
@@ -256,6 +259,7 @@ async fn save_config(
     always_on_top: Option<bool>,
     snap: Option<bool>,
     autohide: Option<bool>,
+    autostart: Option<bool>,
 ) -> Result<String, String> {
     let old = state.cfg.clone();
     let cfg = Config {
@@ -266,10 +270,18 @@ async fn save_config(
         always_on_top: always_on_top.unwrap_or(old.always_on_top),
         snap: snap.unwrap_or(old.snap),
         autohide: autohide.unwrap_or(old.autohide),
+        autostart: autostart.unwrap_or(old.autostart),
         x: old.x,
         y: old.y,
     };
     let path = config::save(&cfg).map_err(|e| e.to_string())?;
+
+    // 开机自启：系统侧立即落地（写失败只记日志，别挡住其它设置保存）
+    if autostart.is_some() {
+        if let Err(e) = autostart::apply(cfg.autostart) {
+            eprintln!("[app] 开机自启设置失败：{e}");
+        }
+    }
 
     // 几何偏好立即生效，不用重启
     {
@@ -483,8 +495,33 @@ pub fn run() {
             });
             app.manage(state.clone());
 
+            // 自启开关是"系统里有没有这一项"，不是配置里写了什么：以开关为准自愈一次
+            eprintln!(
+                "[app] autostart cfg={} 系统侧={}",
+                cfg.autostart,
+                autostart::is_enabled()
+            );
+            if cfg.autostart && !autostart::is_enabled() {
+                let _ = autostart::apply(true);
+            }
+
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_always_on_top(cfg.always_on_top);
+                // 开机自启进来的（--hidden）只留托盘，不弹窗。
+                // webview 起来后 Tauri 会再 show 一次，所以这里补几次 hide 压住它。
+                if std::env::args().any(|a| a == "--hidden") {
+                    let _ = w.hide();
+                    let h = app.handle().clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..4 {
+                            std::thread::sleep(std::time::Duration::from_millis(350));
+                            if let Some(win) = h.get_webview_window("main") {
+                                let _ = win.hide();
+                            }
+                        }
+                    });
+                    eprintln!("[app] --hidden 启动，窗口收进托盘");
+                }
                 if let (Some(x), Some(y)) = (cfg.x, cfg.y) {
                     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
                 }

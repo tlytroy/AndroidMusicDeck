@@ -72,6 +72,8 @@ export interface Cfg {
   snap: boolean;
   /** 贴边后鼠标移开自动缩进屏幕 */
   autohide: boolean;
+  /** 开机自动启动（系统侧：HKCU Run / XDG autostart） */
+  autostart: boolean;
   ini: string;
 }
 
