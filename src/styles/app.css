@@ -395,13 +395,19 @@ body,
 .s-note {
   flex: 1;
   min-width: 0;
-  font-size: 10px;
-  color: rgba(255, 255, 255, 0.35);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-size: 10px;
+  line-height: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+.s-note::-webkit-scrollbar {
+  display: none;
 }
 .s-chip {
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -416,4 +422,9 @@ body,
 .s-chip:hover {
   color: #fff;
   border-color: rgba(255, 63, 116, 0.5);
+}
+
+.s-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

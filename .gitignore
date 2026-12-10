@@ -5,3 +5,4 @@ dist/
 .tmp-*.log
 screenshots/tmp*
 screenshots/tauri-widget.png
+.tmp/
