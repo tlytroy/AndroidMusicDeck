@@ -311,6 +311,28 @@ body,
   background: rgba(255, 255, 255, 0.1);
 }
 
+/* 右上角的"收进托盘"：默认很淡，悬停才显出来 */
+.close {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  line-height: 0;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  place-content: center;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.close:hover {
+  color: #fff;
+  background: rgba(255, 92, 110, 0.55);
+}
+
 /* ---------- 设置面板 ---------- */
 .card.settings {
   padding: 10px 14px;

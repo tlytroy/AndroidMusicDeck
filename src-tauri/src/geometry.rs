@@ -130,6 +130,11 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
     loop {
         std::thread::sleep(Duration::from_millis(16));
 
+        // 用户点了 × / 托盘「隐藏到托盘」时窗口是不可见的：这时候别自动 show 把它拽回来
+        if !win.is_visible().unwrap_or(true) {
+            continue;
+        }
+
         let (snap, autohide, hover) = {
             let g = prefs.lock().unwrap();
             (g.snap, g.autohide, g.hover)

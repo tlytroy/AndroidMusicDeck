@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import type { DeviceStatus, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
 import VolumeControl from "./VolumeControl";
@@ -86,6 +87,24 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
                 {device.battery.level}%
               </span>
             )}
+
+            {/* 窗口没有标题栏，这是唯一的"关闭"：收进托盘，程序继续在后台跑 */}
+            <button
+              className="close"
+              onClick={() => invoke("hide_window")}
+              aria-label="隐藏到托盘"
+              title="隐藏到托盘（从托盘图标可以再打开）"
+            >
+              <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden>
+                <path
+                  d="M6 6l6 6M12 6l-6 6"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </svg>
+            </button>
           </div>
         </div>
 

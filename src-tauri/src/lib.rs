@@ -19,7 +19,7 @@ use std::time::Duration;
 use config::Config;
 use media_core::device::DeviceStatus;
 use media_core::{guess_adb, Adb, Snapshot};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 
@@ -200,6 +200,15 @@ struct CfgView {
 /// 前端冷启动时先取一次缓存，不用等 scheduler 下一次 emit。
 
 /// 前端把 mouseenter/mouseleave 同步过来，贴边隐藏靠它判断"鼠标还在不在"。
+/// 窗口没有标题栏关闭按钮：界面上的 × 与托盘「隐藏到托盘」都走这里
+#[tauri::command]
+fn hide_window(app: tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+        eprintln!("[app] hide_window -> {:?}", w.is_visible());
+    }
+}
+
 #[tauri::command]
 fn hover(state: tauri::State<'_, Arc<AppState>>, on: bool) {
     state.geom.lock().unwrap().hover = on;
@@ -350,6 +359,11 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
     match id {
         "quit" => app.exit(0),
         "show" => show_window(app),
+        "hide" => {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.hide();
+            }
+        }
         "settings" => {
             show_window(app);
             if let Some(w) = app.get_webview_window("main") {
@@ -391,10 +405,16 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let next = MenuItem::with_id(app, "next", "下一首", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置…", true, None::<&str>)?;
     let recon = MenuItem::with_id(app, "reconnect", "重新连接手机", true, None::<&str>)?;
+    let hide = MenuItem::with_id(app, "hide", "隐藏到托盘", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let sep3 = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(
         app,
-        &[&show, &prev, &toggle, &next, &settings, &recon, &quit_item],
+        &[
+            &show, &hide, &sep1, &prev, &toggle, &next, &sep2, &settings, &recon, &sep3, &quit_item,
+        ],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
@@ -630,6 +650,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             device_status,
+            hide_window,
             hover,
             dispatch,
             set_volume,
