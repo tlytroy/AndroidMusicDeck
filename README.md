@@ -36,7 +36,11 @@ KDE Connect 那类方案要在手机上装 App 并给一堆权限；这个不用
 | 手机媒体音量 读 / 写 | ✅ | 读用 `volume --get`，**写必须走 `input keyevent 24/25`**（详见下文） |
 | 播放进度 | ⚠️ 不可靠 | 网易云长期把 `PlaybackState.position` 报成 0，`updated` 时间戳也不刷新 |
 | 拖动进度条跳转 | ❌ 无系统接口 | `cmd media_session` 只提供 dispatch / volume / list-sessions / monitor，没有 seek |
-| 专辑封面 / 动态配色 | 🚧 规划中 | 需要接网易云 / iTunes 搜索接口 |
+| 专辑封面 | ✅ 用户自选 | 把图片拖进窗口（自动裁方）或设置页选图，存成 exe 同目录 `cover.png`；不接任何外部图源 |
+| 手机电量 / 充电状态 | ✅ | `dumpsys battery`，60 s 轮询，主窗口角标；温度/电压在诊断页 |
+| 声音实际输出设备 | ✅ | `dumpsys audio` 的 `STREAM_MUSIC.Devices` + `bluetooth_manager` 的 `Active:` 补名字 |
+| Wi-Fi 诊断（SSID/RSSI/频率/速率/标准） | ✅ | `cmd wifi status`，30 s 轮询，只在诊断页 |
+| 蓝牙耳机电量 | ❌ 读不到 | 手机知道（设置页有 25%），但值只在厂商栈内存；`Profile: BatteryService` 为空、无 shell 命令、`/data/misc/bluedroid` 不可读，见 `docs/poc-earbud-battery.md` |
 
 ### 两个踩过的坑（写下来省得后人再踩）
 
@@ -142,8 +146,20 @@ src/                   React 界面：卡片、封面、进度、音量、控制
 
 ## 状态
 
-功能骨架已齐：媒体会话读写、音量、托盘、单实例、便携配置、自动重连。
-还在做：进度条（网易云不上报 position，见上）、封面、动态配色、靠边吸附与自动隐藏。
+M1 已完成：媒体会话读写、音量、封面自选、设置面板、托盘、单实例、便携配置、自动重连（`v0.1.0`）。
+M2 进行中：把「手机本机状态」纳入正式范围——电量（主窗口）+ 声音输出路由（主窗口）+ Wi-Fi/编码/温压（诊断页），由同一个 Rust 调度器统一轮询、命令合并、变化才推。
+
+计划与验收都在仓库里：
+
+| 文档 | 内容 |
+|---|---|
+| [`docs/PRD.md`](docs/PRD.md) | v0.1 产品需求（范围、排除项、非功能指标、里程碑） |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 技术设计（解析层 / 调度层 / 事件契约 / 风险） |
+| [`docs/FEATURES.md`](docs/FEATURES.md) | 功能清单（已完成 / 待做 / 明确排除，逐项带证据） |
+| [`docs/ACCEPTANCE.md`](docs/ACCEPTANCE.md) | 验收标准（每条都有命令与期望值） |
+| [`docs/poc-media-bridge.md`](docs/poc-media-bridge.md) | 媒体侧能力实测（会话、进度、音量、封面的边界） |
+| [`docs/poc-system-info.md`](docs/poc-system-info.md) | 系统信息实测（音频路由、电量、网络、体积与时延） |
+| [`docs/poc-earbud-battery.md`](docs/poc-earbud-battery.md) | 耳机电量为什么读不到（手机知道，但不给 shell） |
 
 ## License
 
