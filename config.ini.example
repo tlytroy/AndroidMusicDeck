@@ -1,0 +1,18 @@
+; AndroidMusicDeck 配置
+; 改完保存即可，重启程序生效。
+
+[adb]
+; adb 可执行文件路径。留空 = 自动探测：先找 exe 同目录的 adb\adb.exe，再找 PATH
+path =
+
+; 无线调试地址，形如 192.168.31.20:41234。留空 = 自动选第一个在线设备
+serial =
+
+; 没有在线设备时，是否用 mDNS 自动发现手机的无线调试端口
+discover = true
+
+; 状态轮询间隔（毫秒），500 比较跟手，调大能省电
+poll_ms = 500
+
+[window]
+always_on_top = true

@@ -130,6 +130,45 @@ impl Adb {
         Ok(())
     }
 
+    /// `adb mdns services` 里发现的无线调试地址（形如 ip:port）。
+    ///
+    /// 无线调试的端口每次重启手机都会变，靠 mDNS 服务发现比让用户手填端口靠谱：
+    /// 输出里带 `_adb-tls-connect._tcp` 的行，最后一个字段就是可 connect 的地址。
+    pub fn mdns_services(&self) -> Vec<String> {
+        let Ok(o) = Command::new(&self.exe).arg("mdns").arg("services").output() else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| l.contains("_adb-tls-connect._tcp"))
+            .filter_map(|l| l.split_whitespace().last())
+            .filter(|s| s.contains(':') && !s.starts_with('_'))
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    /// 断线自救：先试配置里的地址，再看在线设备，最后用 mDNS 扫一遍。
+    /// 成功时会把 `serial` 更新成真正连上的那个地址。
+    pub fn recover(&mut self) -> bool {
+        if !self.serial.is_empty() && self.ensure() {
+            return true;
+        }
+        if let Some(first) = self.devices().into_iter().next() {
+            self.serial = first;
+            return self.ensure();
+        }
+        for addr in self.mdns_services() {
+            let _ = Command::new(&self.exe).arg("connect").arg(&addr).output();
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            self.serial = addr.clone();
+            if self.alive() {
+                eprintln!("[adb] mDNS 找回设备：{addr}");
+                return true;
+            }
+        }
+        false
+    }
+
     /// `adb devices -l` 里所有在线 serial。
     pub fn devices(&self) -> Vec<String> {
         let Ok(o) = Command::new(&self.exe).arg("devices").output() else {

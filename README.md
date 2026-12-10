@@ -4,7 +4,16 @@
 >
 > **手机不装任何 App**，靠 Android 自带的无线调试（Wireless ADB）说话。
 
-![AndroidMusicDeck](screenshots/live.png)
+![AndroidMusicDeck](screenshots/hero.png)
+
+<p align="center">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11-2b2b33">
+  <img alt="android" src="https://img.shields.io/badge/Android-9%2B%20(wireless%20ADB)-3ddc84">
+  <img alt="rust" src="https://img.shields.io/badge/Rust-Tauri%202-dea584">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+</p>
+
+> 截图来自真机：HyperOS + 网易云音乐，无线 ADB 连接，界面无一处演示数据。
 
 ---
 
@@ -39,6 +48,36 @@ KDE Connect 那类方案要在手机上装 App 并给一堆权限；这个不用
 2. **Tauri v2 的同步命令跑在主线程**
    一次 `adb.exe` 往返 150~600ms，同步命令期间 UI 线程被占死 → 点一下卡一下、拖动直接失效。
    全部命令改成 `async` + `spawn_blocking`，并把 adb 句柄拆成「控制」和「轮询」两把锁，问题消失。
+
+## 配置（便携模式）
+
+配置文件是 exe 同目录的 `config.ini`，跟着程序走，不写注册表、不写 AppData。首次启动自动生成带注释的模板（见 `config.ini.example`）。
+
+```ini
+[adb]
+path =              ; adb 路径，留空自动探测（exe 同目录 adb\adb.exe → PATH）
+serial =            ; 无线调试地址 ip:port，留空自动选第一个在线设备
+discover = true     ; 掉线时用 mDNS 自动找无线调试端口
+poll_ms = 500       ; 状态轮询间隔
+
+[window]
+always_on_top = true
+```
+
+两条自愈规则：字段缺失 → 该项用默认值启动；整份文件解析失败 → 原文件备份成 `config.ini.bak`，写回模板后继续启动，不会卡在启动黑屏。
+
+## 托盘与单实例
+
+- 托盘菜单：显示播放器 / 上一首 / 播放暂停 / 下一首 / 重新连接手机 / 退出
+- 左键单击托盘图标：显示或隐藏播放器
+- 点窗口的 X：收进托盘（进程继续跑，轮询不中断）；真退出走托盘菜单的「退出」
+- 单实例：再次双击 exe 不会开第二个窗口，而是把已有窗口唤到前台（靠 127.0.0.1:47654 的本地信号，不依赖额外插件）
+
+## 自动重连
+
+掉线后依次尝试：`config.ini` 里的 serial → `adb devices` 第一个在线设备 → `adb mdns services` 里 `_adb-tls-connect._tcp` 广播的地址。
+
+最后一步依赖手机真的在广播 mDNS：部分 ROM（含部分 HyperOS 版本）只在「无线调试」设置页打开时才广播，此时列表为空，前两步仍然有效。也可以手动调 `reconnect` 命令或托盘菜单里的「重新连接手机」。
 
 ## 架构
 
@@ -91,7 +130,8 @@ src/                   React 界面：卡片、封面、进度、音量、控制
 
 ## 状态
 
-早期版本，功能可用但界面还在做。进度条、封面、动态配色、靠边吸附、托盘都还没上。
+功能骨架已齐：媒体会话读写、音量、托盘、单实例、便携配置、自动重连。
+还在做：进度条（网易云不上报 position，见上）、封面、动态配色、靠边吸附与自动隐藏。
 
 ## License
 

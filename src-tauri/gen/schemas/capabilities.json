@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"PhoneDeck 主窗口权限：接收后端推送的状态事件、拖动无边框窗口","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:allow-start-dragging"]}}
+{"default":{"identifier":"default","description":"AndroidMusicDeck 主窗口权限：接收后端推送的状态事件、拖动无边框窗口","local":true,"windows":["main"],"permissions":["core:default","core:event:default","core:window:allow-start-dragging"]}}
