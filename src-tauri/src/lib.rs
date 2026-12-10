@@ -225,6 +225,15 @@ fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
 
 /// 设置页内容比播放器高，切过去时把窗口撑高，回来再收回去。
 /// 播放器固定 424×148，设置页 424×320（够放下全部行 + 折叠的诊断区）。
+/// 设置页按内容自动定高：无滚动条，整页铺开。
+#[tauri::command]
+fn fit_height(height: f64, window: tauri::WebviewWindow) -> Result<(), String> {
+    let h = height.clamp(180.0, 900.0).round();
+    window
+        .set_size(tauri::LogicalSize::new(424.0, h))
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn resize_for(view: String, window: tauri::WebviewWindow) -> Result<(), String> {
     let (w, h) = match view.as_str() {
@@ -474,8 +483,13 @@ pub fn run() {
                 let _ = w.set_always_on_top(cfg.always_on_top);
             }
 
+            // 调试：DECK_VIEW=settings 启动即进设置页（等 webview 起来再发，早发会丢）
             if std::env::var("DECK_VIEW").map(|v| v == "settings").unwrap_or(false) {
-                let _ = app.emit("open-settings", ());
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1800));
+                    let _ = h.emit("open-settings", ());
+                });
             }
 
             build_tray(app.handle())?;
@@ -559,6 +573,7 @@ pub fn run() {
             get_config,
             save_config,
             resize_for,
+            fit_height,
             discover,
             cover,
             set_cover,

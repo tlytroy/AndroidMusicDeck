@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Cfg, DeviceStatus } from "../types";
 import DeviceDiag from "./DeviceDiag";
@@ -7,13 +7,10 @@ interface Props {
   cfg: Cfg;
   device: DeviceStatus;
   onBack: () => void;
-  onCover: (file: File) => void | Promise<void>;
-  onClearCover: () => void;
-  hasCover: boolean;
 }
 
 /** 设置面板：临时占满卡片，改完点保存写回 exe 同目录的 config.ini */
-export default function Settings({ cfg, device, onBack, onCover, onClearCover, hasCover }: Props) {
+export default function Settings({ cfg, device, onBack }: Props) {
   const [serial, setSerial] = useState(cfg.serial);
   const [adb, setAdb] = useState(cfg.adb);
   const [discover, setDiscover] = useState(cfg.discover);
@@ -23,6 +20,18 @@ export default function Settings({ cfg, device, onBack, onCover, onClearCover, h
   const [cands, setCands] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  // 设置页不滚动：量一次内容高度，让窗口长到正好装下
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const id = window.setTimeout(() => {
+      const h = Math.ceil(el.scrollHeight) + 14;
+      invoke("fit_height", { height: h }).catch(() => {});
+    }, 30);
+    return () => window.clearTimeout(id);
+  }, [device, cands, note]);
 
   const scan = async () => {
     setNote("扫描中…");
@@ -63,7 +72,7 @@ export default function Settings({ cfg, device, onBack, onCover, onClearCover, h
 
   return (
     <div className="shell">
-      <div className="card settings" data-tauri-drag-region>
+      <div className="card settings" data-tauri-drag-region ref={cardRef}>
         <div className="s-head" data-tauri-drag-region>
           <button className="s-back" onClick={onBack}>
             ‹ 返回
@@ -98,25 +107,6 @@ export default function Settings({ cfg, device, onBack, onCover, onClearCover, h
           />
         </div>
 
-        <div className="s-row">
-          <span className="s-label">封面</span>
-          <label className="s-btn s-file">
-            选图片
-            <input
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void onCover(f);
-                e.currentTarget.value = "";
-              }}
-            />
-          </label>
-          <button className="s-btn" disabled={!hasCover} onClick={onClearCover}>
-            清除
-          </button>
-          <span className="s-note">也可以直接把图片拖进窗口，自动裁成正方形</span>
-        </div>
 
         <DeviceDiag device={device} />
 

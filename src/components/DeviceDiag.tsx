@@ -28,14 +28,14 @@ export default function DeviceDiag({ device }: Props) {
   const w = device.wifi;
 
   return (
-    <details className="diag">
-      <summary>
+    <section className="diag">
+      <div className="d-head">
         设备诊断
         <span className="d-hint">
           {b.level != null ? `${b.level}%` : "电量 —"} · {routeShort(device)}
           {w.connected && w.ssid ? ` · ${w.ssid}` : ""}
         </span>
-      </summary>
+      </div>
 
       <Row
         k="电量"
@@ -85,6 +85,6 @@ export default function DeviceDiag({ device }: Props) {
           <Row k="速率 / 标准" v={`${w.link_mbps ?? "—"} Mbps · ${w.standard ?? "—"}`} />
         </>
       )}
-    </details>
+    </section>
   );
 }

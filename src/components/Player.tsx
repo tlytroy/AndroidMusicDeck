@@ -1,14 +1,12 @@
 import { memo } from "react";
 import type { DeviceStatus, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
-import AlbumArt from "./AlbumArt";
 import VolumeControl from "./VolumeControl";
 
 interface Props {
   snap: Snapshot;
   device: DeviceStatus;
   online: boolean;
-  cover: string | null;
   hint: string;
   onAction: (action: string) => void;
   onVolume: (v: number) => void;
@@ -22,7 +20,7 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, device, online, cover, hint, onAction, onVolume }: Props) {
+function Player({ snap, device, online, hint, onAction, onVolume }: Props) {
   const { now } = snap;
   const hasTrack = Boolean(now.title);
 
@@ -35,7 +33,6 @@ function Player({ snap, device, online, cover, hint, onAction, onVolume }: Props
   if (now.app) bits.push(now.app);
   const where = routeName(device);
   if (where && where !== "—") bits.push(where);
-  if (now.album && now.album !== now.title) bits.push(now.album);
   const pos = fmt(now.position_ms);
   if (pos) bits.push(pos);
 
@@ -46,15 +43,15 @@ function Player({ snap, device, online, cover, hint, onAction, onVolume }: Props
           之前用它时既不卡死也能拖。 */}
       <div className="card" data-tauri-drag-region>
         <div className="row" data-tauri-drag-region>
-          <AlbumArt src={cover} playing={now.playing} pulse={0.5} />
           <div className="text" data-tauri-drag-region>
             <div className="title" data-tauri-drag-region>{title}</div>
             <div className="artist" data-tauri-drag-region>{artist}</div>
-            <div
-              className="meta"
-              data-tauri-drag-region
-              title={[now.album, routeFull(device)].filter(Boolean).join(" · ")}
-            >
+            {now.album && now.album !== now.title && (
+              <div className="album" data-tauri-drag-region title={now.album}>
+                {now.album}
+              </div>
+            )}
+            <div className="meta" data-tauri-drag-region title={routeFull(device)}>
               {bits.join(" · ")}
             </div>
           </div>
