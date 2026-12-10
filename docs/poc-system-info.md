@@ -165,6 +165,7 @@ adb shell dumpsys window policy         # showing=true / screenState=SCREEN_STAT
 
 - `metadata` 全量 key、封面 Bitmap、`DURATION`、`seekTo`：都要 `app_process` 或 root，见 `poc-media-bridge.md`。
 - CustomAction 只有名字，没有调用入口。
+- **蓝牙耳机电量（整体/左右耳/充电盒）**：手机确实知道（设置页显示 25%），但值只在厂商蓝牙栈 `com.xiaomi.bluetooth`（uid 1002）内存里，`dumpsys bluetooth_manager` 的 `Profile: BatteryService` 为空、无 metadata、无 shell 命令、`/data/misc/bluedroid` 不可读，广播 extras 是 parcelled 不可解。专项证据见 `poc-earbud-battery.md`。→ 产品上只显示「设备名 · 编码」，不显示电量。
 
 ## 9. 建议的产品形态（基于实测）
 
