@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
 /// 吸附阈值（逻辑像素）：离边缘这么近就吸上去
 const SNAP_PX: i32 = 18;
 /// 贴边隐藏后仍然露在外面的宽度/高度（逻辑像素）
-const PEEK_PX: i32 = 34;
+const PEEK_PX: i32 = 20;
 /// 位置稳定多久算"松手"
 const SETTLE: Duration = Duration::from_millis(220);
 /// 滑进/滑出的动画时长
