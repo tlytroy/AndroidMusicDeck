@@ -23,6 +23,9 @@ pub struct Config {
     pub snap: bool,
     /// 吸附后鼠标离开就缩进屏幕边缘，只留一条可回拉的边
     pub autohide: bool,
+    /// 上次的窗口位置（自动记录）
+    pub x: Option<i32>,
+    pub y: Option<i32>,
 }
 
 impl Default for Config {
@@ -35,6 +38,8 @@ impl Default for Config {
             always_on_top: true,
             snap: true,
             autohide: false,
+            x: None,
+            y: None,
         }
     }
 }
@@ -56,7 +61,18 @@ discover = __DISCOVER__
 poll_ms = __POLL__
 
 [window]
+; 窗口是否总是置顶
 always_on_top = __ONTOP__
+
+; 拖到屏幕边缘 18px 内自动吸附
+snap = __SNAP__
+
+; 吸附到左右边后，鼠标离开就缩进去，只留 8px 的边可回拉
+autohide = __AUTOHIDE__
+
+; 上次的窗口位置（自动记录，也可以手改）
+x = __X__
+y = __Y__
 "#;
 
 /// 按当前配置渲染整份 ini（注释保留）。
@@ -69,6 +85,8 @@ pub fn render(cfg: &Config) -> String {
         .replace("__ONTOP__", if cfg.always_on_top { "true" } else { "false" })
         .replace("__SNAP__", if cfg.snap { "true" } else { "false" })
         .replace("__AUTOHIDE__", if cfg.autohide { "true" } else { "false" })
+        .replace("__X__", &cfg.x.map(|v| v.to_string()).unwrap_or_default())
+        .replace("__Y__", &cfg.y.map(|v| v.to_string()).unwrap_or_default())
 }
 
 /// 覆盖写入 ini，返回写入的路径。
@@ -159,6 +177,8 @@ fn parse(text: &str) -> Result<Config, String> {
             "window.always_on_top" | "window.ontop" => {
                 cfg.always_on_top = parse_bool(val, &full)?
             }
+            "window.x" => cfg.x = val.trim().parse::<i32>().ok(),
+            "window.y" => cfg.y = val.trim().parse::<i32>().ok(),
             "window.snap" => cfg.snap = parse_bool(val, &full)?,
             "window.autohide" | "window.auto_hide" => cfg.autohide = parse_bool(val, &full)?,
             // 未知字段静默忽略：老配置遇到新版本时不该报错
@@ -174,4 +194,40 @@ fn parse_bool(v: &str, key: &str) -> Result<bool, String> {
         "0" | "false" | "no" | "off" => Ok(false),
         _ => Err(format!("{key} 需要 true/false，实际是 {v:?}")),
     }
+}
+
+/// 只更新 ini 里的窗口位置（节流由调用方控制）。保留其余行与注释。
+pub fn save_position(x: i32, y: i32) -> std::io::Result<()> {
+    let path = ini_path();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    if text.is_empty() {
+        return Ok(());
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut in_window = false;
+    let mut wrote = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if in_window && !wrote {
+                out.push(format!("x = {x}"));
+                out.push(format!("y = {y}"));
+                wrote = true;
+            }
+            in_window = trimmed.eq_ignore_ascii_case("[window]");
+        }
+        if in_window {
+            let key = trimmed.split('=').next().unwrap_or("").trim();
+            if key == "x" || key == "y" {
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    if in_window && !wrote {
+        out.push(format!("x = {x}"));
+        out.push(format!("y = {y}"));
+    }
+    std::fs::write(&path, out.join("\n") + "\n")
 }

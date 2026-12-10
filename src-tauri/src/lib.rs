@@ -266,6 +266,8 @@ async fn save_config(
         always_on_top: always_on_top.unwrap_or(old.always_on_top),
         snap: snap.unwrap_or(old.snap),
         autohide: autohide.unwrap_or(old.autohide),
+        x: old.x,
+        y: old.y,
     };
     let path = config::save(&cfg).map_err(|e| e.to_string())?;
 
@@ -474,6 +476,8 @@ pub fn run() {
                     snap: cfg.snap,
                     autohide: cfg.autohide,
                     hover: false,
+                    collapsed: false,
+                    animating: false,
                 })),
                 cfg: cfg.clone(),
             });
@@ -481,6 +485,9 @@ pub fn run() {
 
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_always_on_top(cfg.always_on_top);
+                if let (Some(x), Some(y)) = (cfg.x, cfg.y) {
+                    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                }
             }
 
             // 调试：DECK_VIEW=settings 启动即进设置页（等 webview 起来再发，早发会丢）
@@ -559,6 +566,28 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+            }
+            // 记住窗口位置：拖动停下后节流写盘（缩在屏幕外时不记）
+            if let tauri::WindowEvent::Moved(pos) = event {
+                if let Some(state) = window.app_handle().try_state::<Arc<AppState>>() {
+                    let quiet = state
+                        .geom
+                        .lock()
+                        .map(|g| g.collapsed || g.animating)
+                        .unwrap_or(true);
+                    if !quiet {
+                        static LAST: std::sync::OnceLock<std::sync::Mutex<Option<std::time::Instant>>> =
+                            std::sync::OnceLock::new();
+                        let m = LAST.get_or_init(|| std::sync::Mutex::new(None));
+                        let mut g = m.lock().unwrap();
+                        let due = g.map(|t| t.elapsed() >= std::time::Duration::from_millis(1200)).unwrap_or(true);
+                        if due {
+                            *g = Some(std::time::Instant::now());
+                            drop(g);
+                            let _ = config::save_position(pos.x, pos.y);
+                        }
+                    }
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![

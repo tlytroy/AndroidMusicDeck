@@ -5,6 +5,8 @@ import VolumeControl from "./VolumeControl";
 
 interface Props {
   snap: Snapshot;
+  /** 贴边状态：贴在哪个方向、是否已缩起来 */
+  dock: { edge: string | null; collapsed: boolean };
   device: DeviceStatus;
   online: boolean;
   hint: string;
@@ -20,7 +22,7 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, device, online, hint, onAction, onVolume }: Props) {
+function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props) {
   const { now } = snap;
   const hasTrack = Boolean(now.title);
 
@@ -127,6 +129,10 @@ function Player({ snap, device, online, hint, onAction, onVolume }: Props) {
           <VolumeControl value={snap.volume} max={snap.volume_max} onChange={onVolume} />
         </div>
 
+        {/* 缩到屏幕外时，露出来的那条边画一根把手，让用户知道这里能拉回来 */}
+        {dock.collapsed && dock.edge && (
+          <span className="handle" data-dock={dock.edge} aria-hidden />
+        )}
       </div>
       {hint && <div className="hint">{hint}</div>}
     </div>

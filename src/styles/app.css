@@ -41,10 +41,12 @@ body,
   display: flex;
   flex-direction: column;
   background: linear-gradient(160deg, var(--card-top), var(--card-bottom));
+  /* 窗口是"刚好卡住卡片"的透明窗体，外发光会被窗体边缘硬切一刀，
+     在白底上就是一圈黑框。所以只留极淡的投影 + 内高光，靠描边立轮廓。 */
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+    0 1px 3px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   overflow: hidden;
   transition: opacity 0.25s ease;
 }
@@ -556,4 +558,43 @@ body,
   background: radial-gradient(circle at 50% 120%, rgba(255, 55, 95, 0.85), transparent 68%);
   pointer-events: none;
   transition: opacity 0.4s ease;
+}
+
+
+/* ---------- 贴边隐藏后的"把手" ---------- */
+.handle {
+  position: absolute;
+  background: var(--accent);
+  border-radius: 2px;
+  opacity: 0.92;
+  box-shadow: 0 0 10px rgba(255, 61, 120, 0.55);
+  pointer-events: none;
+}
+.handle[data-dock="left"] {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 52px;
+}
+.handle[data-dock="right"] {
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 52px;
+}
+.handle[data-dock="top"] {
+  bottom: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 52px;
+  height: 4px;
+}
+.handle[data-dock="bottom"] {
+  top: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 52px;
+  height: 4px;
 }

@@ -18,6 +18,11 @@ export default function App() {
   const [online, setOnline] = useState(false);
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [view, setView] = useState<"player" | "settings">("player");
+  // 贴边状态由 Rust 那边推过来：决定要不要画那个小把手
+  const [dock, setDock] = useState<{ edge: string | null; collapsed: boolean }>({
+    edge: null,
+    collapsed: false,
+  });
   const [hint] = useState("");
   const [device, setDevice] = useState<DeviceStatus>(EMPTY_DEVICE);
   // 拖音量时，别让 500ms 一次的轮询把滑块拽回去
@@ -45,6 +50,9 @@ export default function App() {
     const off = listen("offline", () => setOnline(false));
     // 电量/路由/Wi-Fi：scheduler 每秒最多发一次，且只在字段变化时发
     const offDev = listen<DeviceStatus>("device", (e) => setDevice(e.payload));
+    const offDock = listen<{ edge: string | null; collapsed: boolean }>("dock", (e) => {
+      setDock(e.payload);
+    });
     invoke<DeviceStatus>("device_status").then(setDevice).catch(() => {});
     invoke<Snapshot>("snapshot").then(setSnap).catch(() => setOnline(false));
 
@@ -52,6 +60,7 @@ export default function App() {
       stop?.();
       off.then((un) => un());
       offDev.then((un) => un());
+      offDock.then((un) => un());
     };
   }, []);
 
@@ -117,6 +126,7 @@ export default function App() {
   return (
     <div className="hover-wrap" {...hoverProps}>
     <Player
+      dock={dock}
       snap={snap}
       device={device}
       online={online}
