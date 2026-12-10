@@ -112,6 +112,24 @@ Android 手机 ──Wireless ADB──► crates/media-core（Rust，可独立�
 
 `crates/media-core` 不依赖 Tauri，可以单独编译当命令行工具用，方便在真机上直接验证协议。
 
+## 踩过的坑（透明窗体的坑，写下来免得重踩）
+
+**1. 卡片外发光在透明窗体里会被硬切成一圈黑框**
+
+`box-shadow` 的大半径模糊一旦超出窗口边界，超出部分被 `overflow` 裁掉，剩下的在浅色桌面上就是一条硬边。表现是"白底上一圈直角黑框"。修法：**别在贴边窗口上用大半径外发光**，只留 1px 描边 + 极淡投影（`0 1px 3px`）立轮廓。
+
+**2. 动态内容重复渲染污染页面**
+
+用 html2canvas 之类做截图/导出时，挂在 `body` 上的 iframe 若不清理，会把渲染结果永久堆在页面里，刷新才消失。用完必须 `iframe.remove()`。
+
+**3. `decorations: false` 就没有系统关闭键**
+
+必须自己补：卡片右上角 ×（`invoke("hide_window")`）+ 托盘「隐藏到托盘」。另外窗口被用户隐藏后，几何轮询要跳过它（`if !win.is_visible() { continue; }`），否则鼠标位置会把它 `show()` 回来。
+
+**4. 合成点击的坐标不能按 CSS 推算**
+
+按盒子尺寸算出按钮中心，实际点击经常打空（按钮内 padding / DPI 缩放 / 内容偏移都会差十几个像素）。正确做法：截图 → 裁剪放大定位真实像素中心 → `SetCursorPos` + `mouse_event`。
+
 ## 构建
 
 前置：Windows x64 + [rustup](https://rustup.rs) + pnpm + Rust target `x86_64-pc-windows-gnullvm`（配合 LLVM-MinGW，避免 MSVC 安装）。
