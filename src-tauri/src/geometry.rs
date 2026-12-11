@@ -134,6 +134,9 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
     let mut announced = (Edge::None, false);
 
     let mut force_restore: Option<(i32, i32, bool)> = None;
+    // 瞬移回原位后，WebView 会补发一次 mouseenter，别让它把窗口又拽出来
+    let mut hover_guard: Option<Instant> = None;
+    let mut was_force = false;
 
     loop {
         std::thread::sleep(Duration::from_millis(16));
@@ -156,7 +159,11 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
             (g.snap, g.autohide, g.hover)
         };
         // 强制展开时把 hover 当 true 用：既会把缩进去的滑出来，也不会再缩回去
-        let hover = hover_raw || force;
+        let hover = if hover_guard.map(|g| Instant::now() < g).unwrap_or(false) {
+            false
+        } else {
+            hover_raw || force
+        };
         let Some(pos) = win.outer_position().ok() else {
             continue;
         };
@@ -286,35 +293,37 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
             edge = if edge_x != Edge::None { edge_x } else { edge_y };
         }
 
-        // 强制展开（来电）：先把缩进去的滑出来，再按配置决定要不要挪到中央
-        if force {
-            if collapsed && edge != Edge::None {
-                let (x, y) = expanded(edge, pos.x, pos.y);
+        // 来电面板：直接出现 / 直接消失，不做任何滑动动画
+        if force != was_force {
+            was_force = force;
+            if force {
+                if force_restore.is_none() {
+                    force_restore = Some((pos.x, pos.y, collapsed));
+                }
+                let target = if pop_center {
+                    let cx = mx + (mw - w) / 2;
+                    // 竖向放在"中央偏下"：像系统横幅那样出现在视线下方，不挡正中间
+                    let cy = my + ((mh - h) as f64 * 0.72) as i32;
+                    (cx, cy)
+                } else if collapsed && edge != Edge::None {
+                    expanded(edge, pos.x, pos.y)
+                } else {
+                    (pos.x, pos.y)
+                };
+                let _ = win.set_position(PhysicalPosition::new(target.0, target.1));
                 collapsed = false;
-                mark(true, collapsed);
-                slide_to(&win, (pos.x, pos.y), (x, y));
+                mark(false, false);
+                last_pos = Some(PhysicalPosition::new(target.0, target.1));
+            } else if let Some((rx, ry, was_collapsed)) = force_restore.take() {
+                let _ = win.set_position(PhysicalPosition::new(rx, ry));
+                collapsed = was_collapsed;
                 mark(false, collapsed);
-                last_pos = Some(PhysicalPosition::new(x, y));
-                settle_at = Instant::now();
+                last_pos = Some(PhysicalPosition::new(rx, ry));
             }
-            if pop_center && force_restore.is_none() {
-                force_restore = Some((pos.x, pos.y, collapsed));
-                let cx = mx + (mw - w) / 2;
-                // 竖向放在"中央偏下"：像系统横幅那样出现在视线下方，不挡正中间
-                let cy = my + ((mh - h) as f64 * 0.72) as i32;
-                mark(true, collapsed);
-                slide_to(&win, (pos.x, pos.y), (cx, cy));
-                mark(false, collapsed);
-                last_pos = Some(PhysicalPosition::new(cx, cy));
-                settle_at = Instant::now();
-            }
-        } else if let Some((rx, ry, _)) = force_restore.take() {
-            // 通话结束：回到来电前的位置
-            mark(true, collapsed);
-            slide_to(&win, (pos.x, pos.y), (rx, ry));
-            mark(false, collapsed);
-            last_pos = Some(PhysicalPosition::new(rx, ry));
             settle_at = Instant::now();
+            // 瞬移后 WebView 会补发 mouseenter，别让它立刻按 hover 又把窗口拽出来
+            hover_guard = Some(Instant::now() + Duration::from_millis(500));
+            continue;
         }
 
         // 贴边隐藏：鼠标一离开就沿那条边缩进去

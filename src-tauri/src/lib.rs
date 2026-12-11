@@ -56,7 +56,7 @@ where
 async fn snapshot(state: tauri::State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
     let st = state.inner().clone();
     blocking(move || {
-        let mut adb = st.adb.lock().unwrap();
+        let adb = st.adb.lock().unwrap();
         adb.snapshot().map_err(|e| e.to_string())
     })
     .await?
@@ -697,24 +697,23 @@ pub fn run() {
                     let mut out = out;
                     if let Some(snap) = out.as_mut() {
                         // 调试用：DECK_DEBUG_CALL=ring 伪装一通来电，方便截图/联调
-                        let dbg_ready = std::env::var("DECK_DEBUG_CALL_DELAY")
-                            .ok()
-                            .and_then(|v| v.parse::<u64>().ok())
-                            .map(|secs| started.elapsed().as_secs() >= secs)
-                            .unwrap_or(true);
-                        if snap.call.state == 0 && dbg_ready {
-                            let dbg_until = std::env::var("DECK_DEBUG_CALL_UNTIL")
+                        // 调试钩子：DECK_DEBUG_CALL=ring|busy，配 DELAY/UNTIL 秒，用来在没人打电话时自测
+                        {
+                            let after = std::env::var("DECK_DEBUG_CALL_DELAY")
+                                .ok()
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            let until = std::env::var("DECK_DEBUG_CALL_UNTIL")
                                 .ok()
                                 .and_then(|v| v.parse::<u64>().ok());
-                            let dbg_still = dbg_until
-                                .map(|u| started.elapsed().as_secs() < u)
-                                .unwrap_or(true);
-                            let dbg = if dbg_still {
+                            let secs = started.elapsed().as_secs();
+                            let within = secs >= after && until.map(|u| secs < u).unwrap_or(true);
+                            let want = if within {
                                 std::env::var("DECK_DEBUG_CALL").ok()
                             } else {
                                 None
                             };
-                            match dbg.as_deref() {
+                            match want.as_deref() {
                                 Some("ring") => {
                                     snap.call.state = 1;
                                     snap.call.number = "138 0013 8000".into();
@@ -723,7 +722,12 @@ pub fn run() {
                                     snap.call.state = 2;
                                     snap.call.number = "138 0013 8000".into();
                                 }
-                                _ => {}
+                                _ => {
+                                    if std::env::var("DECK_DEBUG_CALL").is_ok() {
+                                        snap.call.state = 0;
+                                        snap.call.number = String::new();
+                                    }
+                                }
                             }
                         }
                         match snap.call.state {
