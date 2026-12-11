@@ -194,6 +194,16 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
           </div>
         </div>
 
+        {/* 进度行：左边细条，右边时间（总时长来自桥接程序） */}
+        <div className="progress-row">
+          <div className="progress">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+          <span className="progress-time">
+            {duration > 0 ? `${fmt(position)} / ${fmt(duration)}` : ""}
+          </span>
+        </div>
+
         <div className="controls">
           <button className="btn" onClick={() => onAction("previous")} aria-label={t("player.prev")}>
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
@@ -232,16 +242,6 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
           )}
 
           <VolumeControl value={snap.volume} max={snap.volume_max} onChange={onVolume} />
-        </div>
-
-        {/* 进度行：左边细条，右边时间（总时长来自桥接程序） */}
-        <div className="progress-row">
-          <div className="progress">
-            <i style={{ width: `${pct}%` }} />
-          </div>
-          <span className="progress-time">
-            {duration > 0 ? `${fmt(position)} / ${fmt(duration)}` : ""}
-          </span>
         </div>
 
         {/* 缩到屏幕外时，露出来的那条边画一根把手，让用户知道这里能拉回来 */}

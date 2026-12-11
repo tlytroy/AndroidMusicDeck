@@ -1,4 +1,4 @@
-AndroidMusicDeck v0.4.0  (Windows x64 便携版)
+AndroidMusicDeck v0.4.1  (Windows x64 便携版)
 ============================================
 
 在电脑上控制手机正在播放的音乐/音量，不需要在手机上装 App，
