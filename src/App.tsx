@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import Settings from "./components/Settings";
+import { resolveLang, setLang } from "./i18n";
 import {
   Cfg,
   DeviceStatus,
@@ -17,6 +18,8 @@ export default function App() {
   const [snap, setSnap] = useState<Snapshot>(EMPTY_SNAPSHOT);
   const [online, setOnline] = useState(false);
   const [cfg, setCfg] = useState<Cfg | null>(null);
+  // 语言定下来后强制刷一帧：t() 是同步读取的模块状态
+  const [, setLangTick] = useState(0);
   const [view, setView] = useState<"player" | "settings">("player");
   // 贴边状态由 Rust 那边推过来：决定要不要画那个小把手
   const [dock, setDock] = useState<{ edge: string | null; collapsed: boolean }>({
@@ -82,11 +85,31 @@ export default function App() {
     if (!isTauri()) return;
     invoke<Cfg>("get_config")
       .then((c) => {
+        setLang(resolveLang(c.lang));
         setCfg(c);
         setView("settings");
       })
       .catch((e) => {
         invoke("client_error", { msg: `cfg-err ${String(e)}` }).catch(() => {});
+      });
+  }, []);
+
+  // 首帧就把语言定下来，避免中文界面闪一下英文
+  useEffect(() => {
+    if (!isTauri()) {
+      setLang(resolveLang("auto"));
+      setLangTick((v) => v + 1);
+      return;
+    }
+    invoke<Cfg>("get_config")
+      .then((c) => {
+        setLang(resolveLang(c.lang));
+        setCfg(c);
+        setLangTick((v) => v + 1);
+      })
+      .catch(() => {
+        setLang(resolveLang("auto"));
+        setLangTick((v) => v + 1);
       });
   }, []);
 
@@ -133,6 +156,7 @@ export default function App() {
       hint={hint}
       onAction={send}
       onVolume={setVolume}
+      callEnabled={Boolean(cfg?.call_enabled)}
     />
     </div>
   );

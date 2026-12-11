@@ -374,6 +374,20 @@ body,
   font-size: 11px;
   color: rgba(255, 255, 255, 0.5);
 }
+.s-select {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.35);
+  color: #f1f1f6;
+  font-size: 11px;
+  outline: none;
+  cursor: pointer;
+}
+
 .s-input {
   flex: 1;
   min-width: 0;
@@ -620,4 +634,150 @@ body,
   transform: translateX(-50%);
   width: 46px;
   height: 3px;
+}
+
+/* ---------- 来电面板 ---------- */
+
+.call {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 16px 0 18px;
+  border-radius: inherit;
+  backdrop-filter: blur(6px);
+  background: linear-gradient(
+    120deg,
+    rgba(20, 18, 28, 0.97),
+    rgba(28, 22, 34, 0.96)
+  );
+  animation: call-in 160ms ease-out;
+}
+
+@keyframes call-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to   { opacity: 1; transform: scale(1); }
+}
+
+.call-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.call-what {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.call.is-busy .call-what { color: #7ee0a3; }
+
+.call-who {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.call-cd {
+  font-size: 10.5px;
+  color: var(--text-faint);
+}
+
+.call-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.ca {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.ca:hover { transform: translateY(-1px) scale(1.04); filter: brightness(1.08); }
+.ca:active { transform: scale(0.96); }
+
+.ca.is-accept {
+  background: #22c55e;
+  box-shadow: 0 6px 16px rgba(34, 197, 94, 0.34);
+}
+
+.ca.is-end {
+  background: #ef4459;
+  box-shadow: 0 6px 16px rgba(239, 68, 89, 0.34);
+}
+
+/* 来电那一行：小号数字框 + 弱化态 */
+.s-row-call { flex-wrap: wrap; gap: 8px 12px; }
+.s-inline { flex: 0 0 auto; }
+.s-num {
+  width: 46px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 6px;
+  text-align: center;
+}
+.s-unit { font-size: 11px; color: var(--text-faint); }
+.is-dim { opacity: 0.4; }
+
+
+/* ---------- 来电强调：边框呼吸 + 首秒轻抖 ---------- */
+@keyframes deck-ring-glow {
+  0% {
+    box-shadow: 0 0 0 1px rgba(255, 66, 132, 0.55), 0 0 0 rgba(255, 66, 132, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(255, 66, 132, 0.95), 0 0 26px rgba(255, 66, 132, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 1px rgba(255, 66, 132, 0.55), 0 0 0 rgba(255, 66, 132, 0);
+  }
+}
+
+@keyframes deck-ring-shake {
+  0%, 100% { transform: translateX(0) }
+  12% { transform: translateX(-4px) }
+  26% { transform: translateX(4px) }
+  40% { transform: translateX(-3px) }
+  56% { transform: translateX(3px) }
+  72% { transform: translateX(-1.5px) }
+  88% { transform: translateX(1px) }
+}
+
+.card.is-ringing {
+  animation: deck-ring-glow 1.15s ease-in-out infinite;
+  border-color: rgba(255, 66, 132, 0.75);
+}
+
+.card.is-ringing.is-shake {
+  animation: deck-ring-glow 1.15s ease-in-out infinite,
+             deck-ring-shake 0.55s ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.is-ringing,
+  .card.is-ringing.is-shake {
+    animation: none;
+    box-shadow: 0 0 0 2px rgba(255, 66, 132, 0.9);
+  }
 }

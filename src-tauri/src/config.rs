@@ -25,6 +25,18 @@ pub struct Config {
     pub autohide: bool,
     /// 开机自动启动（Windows 写 HKCU Run；Linux 写 ~/.config/autostart）
     pub autostart: bool,
+    /// 界面语言：auto（跟随系统）/ zh / en
+    pub lang: String,
+    /// 显示来电接听/拒接按钮（默认关：不接电话时界面干净）
+    pub call_enabled: bool,
+    /// 来电自动接听
+    pub auto_answer: bool,
+    /// 自动接听前等待秒数（留反悔时间）
+    pub answer_delay: u32,
+    /// 通话期间开勿扰、挂断还原
+    pub call_quiet: bool,
+    /// 来电时把窗口挪到屏幕中央，挂断后回原位
+    pub pop_center: bool,
     /// 上次的窗口位置（自动记录）
     pub x: Option<i32>,
     pub y: Option<i32>,
@@ -41,6 +53,12 @@ impl Default for Config {
             snap: true,
             autohide: false,
             autostart: false,
+            lang: "auto".to_string(),
+            call_enabled: false,
+            auto_answer: false,
+            answer_delay: 3,
+            call_quiet: true,
+            pop_center: false,
             x: None,
             y: None,
         }
@@ -73,6 +91,29 @@ snap = __SNAP__
 ; 吸附到左右边后，鼠标离开就缩进去，只留 8px 的边可回拉
 autohide = __AUTOHIDE__
 
+; 界面语言：auto / zh / en（auto = 跟随系统）
+lang = __LANG__
+
+[app]
+; 开机自动启动
+autostart = __AUTOSTART__
+
+[call]
+; 来电时在小窗口上弹出绿色接听 / 红色拒接
+enabled = __CALLENABLED__
+
+; 来电自动接听（先手动验证一次「接听」在你手机上有效再开）
+auto_answer = __AUTOANSWER__
+
+; 自动接听前等几秒，给自己留反悔时间
+answer_delay = __ANSWERDELAY__
+
+; 通话期间打开勿扰、挂断后还原（避免本机其他声音盖过通话）
+quiet = __CALLQUIET__
+
+; 来电时把窗口挪到屏幕中央（挂断后回原位）
+pop_center = __POPCENTER__
+
 ; 上次的窗口位置（自动记录，也可以手改）
 x = __X__
 y = __Y__
@@ -89,6 +130,12 @@ pub fn render(cfg: &Config) -> String {
         .replace("__SNAP__", if cfg.snap { "true" } else { "false" })
         .replace("__AUTOHIDE__", if cfg.autohide { "true" } else { "false" })
         .replace("__AUTOSTART__", if cfg.autostart { "true" } else { "false" })
+        .replace("__LANG__", &cfg.lang)
+        .replace("__CALLENABLED__", if cfg.call_enabled { "true" } else { "false" })
+        .replace("__AUTOANSWER__", if cfg.auto_answer { "true" } else { "false" })
+        .replace("__ANSWERDELAY__", &cfg.answer_delay.to_string())
+        .replace("__CALLQUIET__", if cfg.call_quiet { "true" } else { "false" })
+        .replace("__POPCENTER__", if cfg.pop_center { "true" } else { "false" })
         .replace("__X__", &cfg.x.map(|v| v.to_string()).unwrap_or_default())
         .replace("__Y__", &cfg.y.map(|v| v.to_string()).unwrap_or_default())
 }
@@ -186,6 +233,24 @@ fn parse(text: &str) -> Result<Config, String> {
             "window.snap" => cfg.snap = parse_bool(val, &full)?,
             "window.autohide" | "window.auto_hide" => cfg.autohide = parse_bool(val, &full)?,
             "app.autostart" | "app.auto_start" => cfg.autostart = parse_bool(val, &full)?,
+            "call.enabled" | "call.call_enabled" => {
+                cfg.call_enabled = parse_bool(val, &full)?
+            }
+            "call.auto_answer" => cfg.auto_answer = parse_bool(val, &full)?,
+            "call.answer_delay" => {
+                cfg.answer_delay = val
+                    .parse::<u32>()
+                    .map_err(|_| format!("{full} 需要整数，实际是 {val:?}"))?
+                    .clamp(0, 60)
+            }
+            "call.quiet" | "call.call_quiet" => cfg.call_quiet = parse_bool(val, &full)?,
+            "call.pop_center" | "call.popup_center" => {
+                cfg.pop_center = parse_bool(val, &full)?
+            }
+            "window.lang" | "app.lang" => {
+                let v = val.to_ascii_lowercase();
+                cfg.lang = if v == "zh" || v == "en" { v } else { "auto".to_string() }
+            }
             // 未知字段静默忽略：老配置遇到新版本时不该报错
             _ => {}
         }

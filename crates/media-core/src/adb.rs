@@ -106,12 +106,33 @@ impl Adb {
         let text = self.shell(
             "dumpsys media_session; echo @@VOL@@; \
              cmd media_session volume --stream 3 --get; \
-             echo @@UP@@; cat /proc/uptime",
+             echo @@UP@@; cat /proc/uptime; \
+             echo @@CALL@@; dumpsys telephony.registry 2>/dev/null \
+             | grep -m1 mCallState; dumpsys telephony.registry 2>/dev/null \
+             | grep -m1 mCallIncomingNumber",
         )?;
         let mut snap = parse_snapshot(&text);
         snap.now.connected = true;
         Ok(snap)
     }
+    /// 通话动作：接听走 KEYCODE_HEADSETHOOK(79)，挂断走 KEYCODE_ENDCALL(6)。
+    ///
+    /// 没有 `cmd telecom` 能用——HyperOS 上根本没有 accept/end 子命令，
+    /// 只有 set-phone-account-* 这些配账号的命令。
+    pub fn call_key(&self, key: i32) -> std::io::Result<()> {
+        self.shell(&format!("input keyevent {key}")).map(|_| ())
+    }
+
+    /// 开关勿扰。`cmd notification set_dnd` 在 HyperOS 上实测有效（zen_mode 0/2），
+    /// `settings put global zen_mode` 反而是假成功。
+    pub fn set_dnd(&self, on: bool) -> std::io::Result<()> {
+        self.shell(&format!(
+            "cmd notification set_dnd {}",
+            if on { "on" } else { "off" }
+        ))
+        .map(|_| ())
+    }
+
     /// 传控：play-pause / next / previous / play / pause / stop
     pub fn dispatch(&self, action: &str) -> std::io::Result<()> {
         debug_assert!(matches!(
@@ -204,6 +225,34 @@ impl Adb {
             }
         }
         false
+    }
+
+    /// `adb devices -l` 解析成 (serial, model, 是否 USB)。model 取不到时为空串。
+    pub fn devices_detail(&self) -> Vec<(String, String, bool)> {
+        let Ok(o) = Command::new(&self.exe).arg("devices").arg("-l").output() else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .skip(1)
+            .filter_map(|l| {
+                let mut it = l.split_whitespace();
+                let serial = it.next()?.to_string();
+                let state = it.next()?;
+                if state != "device" {
+                    return None;
+                }
+                // `model:Xiaomi_15 device:Xiaomi_15 transport_id:3`
+                let mut model = String::new();
+                for tok in it {
+                    if let Some(m) = tok.strip_prefix("model:") {
+                        model = m.replace('_', " ");
+                    }
+                }
+                let usb = !serial.contains(':');
+                Some((serial, model, usb))
+            })
+            .collect()
     }
 
     /// `adb devices -l` 里所有在线 serial。

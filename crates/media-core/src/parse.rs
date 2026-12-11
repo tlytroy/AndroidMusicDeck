@@ -60,6 +60,25 @@ pub struct Snapshot {
     pub volume: i32,
     pub volume_max: i32,
     pub uptime_ms: u64,
+    pub call: CallInfo,
+}
+
+/// 通话状态。ADB 只能拿到状态和号码，拿不到联系人姓名。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct CallInfo {
+    /// 0 空闲 / 1 来电响铃 / 2 通话中
+    pub state: i32,
+    /// 来电号码（`mCallIncomingNumber`），可能为空
+    pub number: String,
+    /// 自动接听倒计时（秒）；-1 表示不显示
+    pub countdown: i32,
+}
+
+impl Default for CallInfo { fn default() -> Self { Self { state: 0, number: String::new(), countdown: -1 } } }
+
+impl CallInfo {
+    pub fn ringing(&self) -> bool { self.state == 1 }
+    pub fn busy(&self) -> bool { self.state == 2 }
 }
 
 #[allow(dead_code)]
@@ -278,9 +297,13 @@ pub fn parse_snapshot(text: &str) -> Snapshot {
         Some(p) => (&text[..p], &text[p + "@@VOL@@".len()..]),
         None => (text, ""),
     };
-    let (vol_part, up_part) = match rest.find("@@UP@@") {
-        Some(p) => (&rest[..p], &rest[p + "@@UP@@".len()..]),
+    let (vol_part_up, call_part) = match rest.find("@@CALL@@") {
+        Some(p) => (&rest[..p], &rest[p + "@@CALL@@".len()..]),
         None => (rest, ""),
+    };
+    let (vol_part, up_part) = match vol_part_up.find("@@UP@@") {
+        Some(p) => (&vol_part_up[..p], &vol_part_up[p + "@@UP@@".len()..]),
+        None => (vol_part_up, ""),
     };
     let (now, _) = parse_media(media);
     let (mut v, mut vmax) = parse_volume(vol_part);
@@ -300,7 +323,29 @@ pub fn parse_snapshot(text: &str) -> Snapshot {
         volume: v,
         volume_max: vmax,
         uptime_ms,
+        call: parse_call(call_part),
     }
+}
+
+/// `dumpsys telephony.registry` 的两行：mCallState / mCallIncomingNumber
+pub fn parse_call(text: &str) -> CallInfo {
+    let mut info = CallInfo::default();
+    for line in text.lines() {
+        let l = line.trim();
+        if let Some(v) = l.strip_prefix("mCallState=") {
+            if let Ok(n) = v.trim().parse::<i32>() {
+                if n > info.state {
+                    info.state = n;
+                }
+            }
+        } else if let Some(v) = l.strip_prefix("mCallIncomingNumber=") {
+            let v = v.trim();
+            if !v.is_empty() {
+                info.number = v.to_string();
+            }
+        }
+    }
+    info
 }
 
 #[cfg(test)]

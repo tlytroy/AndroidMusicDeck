@@ -1,16 +1,9 @@
 import { DeviceStatus, routeFull, routeShort } from "../types";
+import { t } from "../i18n";
 
 interface Props {
   device: DeviceStatus;
 }
-
-const plugText: Record<string, string> = {
-  none: "未充电",
-  ac: "充电器",
-  usb: "USB 供电",
-  wireless: "无线充电",
-  multiple: "多路供电",
-};
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return (
@@ -27,38 +20,55 @@ export default function DeviceDiag({ device }: Props) {
   const r = device.route;
   const w = device.wifi;
 
+  const plug =
+    b.plug === "ac" || b.plug === "usb" || b.plug === "wireless" || b.plug === "multiple"
+      ? t(`plug.${b.plug}`)
+      : t("plug.none");
+
   return (
     <section className="diag">
       <div className="d-head">
-        设备诊断
+        {t("diag.title")}
         <span className="d-hint">
-          {b.level != null ? `${b.level}%` : "电量 —"} · {routeShort(device)}
+          {b.level != null ? `${b.level}%` : `${t("diag.battery")} —`} · {routeShort(device)}
           {w.connected && w.ssid ? ` · ${w.ssid}` : ""}
         </span>
       </div>
 
       <Row
-        k="电量"
+        k={t("diag.battery")}
         v={
           b.level != null ? (
             <>
               {b.level}%
-              {b.charging ? " · 充电中" : ""}
-              {b.plug !== "none" ? `（${plugText[b.plug]}）` : ""}
+              {b.charging ? ` · ${t("player.charging")}` : ""}
+              {b.plug !== "none" ? ` (${plug})` : ""}
             </>
           ) : (
-            "读取失败"
+            t("diag.fail")
           )
         }
       />
-      <Row k="电池温度" v={b.temp_c != null ? `${b.temp_c.toFixed(1)} ℃` : "—"} />
-      <Row k="电池电压" v={b.voltage_mv != null ? `${(b.voltage_mv / 1000).toFixed(2)} V` : "—"} />
-
-      <Row k="手机型号" v={device.model ?? "—"} />
-      <Row k="输出设备" v={routeFull(device)} />
-      <Row k="蓝牙编码" v={r.a2dp?.codec ?? (r.kind === "bt_a2dp" || r.kind === "ble" ? "未协商" : "—")} />
       <Row
-        k="采样 / 位深"
+        k={t("diag.temp")}
+        v={b.temp_c != null ? `${b.temp_c.toFixed(1)} ℃` : "—"}
+      />
+      <Row
+        k={t("diag.voltage")}
+        v={b.voltage_mv != null ? `${(b.voltage_mv / 1000).toFixed(2)} V` : "—"}
+      />
+
+      <Row k={t("diag.model")} v={device.model ?? "—"} />
+      <Row k={t("diag.output")} v={routeFull(device)} />
+      <Row
+        k={t("diag.codec")}
+        v={
+          r.a2dp?.codec ??
+          (r.kind === "bt_a2dp" || r.kind === "ble" ? t("diag.noCodec") : "—")
+        }
+      />
+      <Row
+        k={t("diag.rate")}
         v={
           r.a2dp?.sample_rate || r.a2dp?.bits
             ? [
@@ -71,18 +81,33 @@ export default function DeviceDiag({ device }: Props) {
         }
       />
       <Row
-        k="声道"
-        v={r.a2dp?.channels === 2 ? "立体声" : r.a2dp?.channels === 1 ? "单声道" : "—"}
+        k={t("diag.channels")}
+        v={
+          r.a2dp?.channels === 2
+            ? t("diag.stereo")
+            : r.a2dp?.channels === 1
+              ? t("diag.mono")
+              : "—"
+        }
       />
       {r.bt_active_but_not_routing && (
-        <Row k="提示" v={<span className="d-warn">正在播放，但声音没走蓝牙</span>} />
+        <Row k="!" v={<span className="d-warn">{t("diag.warn")}</span>} />
       )}
 
-      <Row k="Wi-Fi" v={w.connected ? w.ssid ?? "已连接" : "未连接"} />
+      <Row
+        k={t("diag.wifi")}
+        v={w.connected ? w.ssid ?? t("diag.connected") : t("diag.disconnected")}
+      />
       {w.connected && (
         <>
-          <Row k="信号 / 频段" v={`${w.rssi ?? "—"} dBm · ${w.freq_mhz ?? "—"} MHz`} />
-          <Row k="速率 / 标准" v={`${w.link_mbps ?? "—"} Mbps · ${w.standard ?? "—"}`} />
+          <Row
+            k={t("diag.signal")}
+            v={`${w.rssi ?? "—"} dBm · ${w.freq_mhz ?? "—"} MHz`}
+          />
+          <Row
+            k={t("diag.link")}
+            v={`${w.link_mbps ?? "—"} Mbps · ${w.standard ?? "—"}`}
+          />
         </>
       )}
     </section>

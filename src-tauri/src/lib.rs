@@ -193,6 +193,12 @@ struct CfgView {
     snap: bool,
     autohide: bool,
     autostart: bool,
+    lang: String,
+    call_enabled: bool,
+    auto_answer: bool,
+    answer_delay: u32,
+    call_quiet: bool,
+    pop_center: bool,
     ini: String,
 }
 
@@ -231,6 +237,12 @@ fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
         snap: cfg.snap,
         autohide: cfg.autohide,
         autostart: cfg.autostart,
+        lang: cfg.lang.clone(),
+        call_enabled: cfg.call_enabled,
+        auto_answer: cfg.auto_answer,
+        answer_delay: cfg.answer_delay,
+        call_quiet: cfg.call_quiet,
+        pop_center: cfg.pop_center,
         ini: config::ini_path().display().to_string(),
     }
 }
@@ -269,6 +281,12 @@ async fn save_config(
     snap: Option<bool>,
     autohide: Option<bool>,
     autostart: Option<bool>,
+    lang: Option<String>,
+    call_enabled: Option<bool>,
+    auto_answer: Option<bool>,
+    answer_delay: Option<u32>,
+    call_quiet: Option<bool>,
+    pop_center: Option<bool>,
 ) -> Result<String, String> {
     let old = state.cfg.clone();
     let cfg = Config {
@@ -280,6 +298,12 @@ async fn save_config(
         snap: snap.unwrap_or(old.snap),
         autohide: autohide.unwrap_or(old.autohide),
         autostart: autostart.unwrap_or(old.autostart),
+        lang: lang.unwrap_or(old.lang),
+        call_enabled: call_enabled.unwrap_or(old.call_enabled),
+        auto_answer: auto_answer.unwrap_or(old.auto_answer),
+        answer_delay: answer_delay.unwrap_or(old.answer_delay).clamp(0, 60),
+        call_quiet: call_quiet.unwrap_or(old.call_quiet),
+        pop_center: pop_center.unwrap_or(old.pop_center),
         x: old.x,
         y: old.y,
     };
@@ -315,6 +339,71 @@ async fn save_config(
         "{}|{ok}",
         path.display()
     ))
+}
+
+#[derive(serde::Serialize)]
+struct DeviceEntry {
+    serial: String,
+    label: String,
+    /// usb / wifi / mdns
+    source: String,
+    current: bool,
+}
+
+/// 设置页的设备下拉：`adb devices -l` 的 USB / 无线，加上 mDNS 扫到的无线调试端口。
+#[tauri::command]
+async fn devices_list(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<DeviceEntry>, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let adb = st.adb.lock().unwrap();
+        let cur = adb.serial.clone();
+        let mut out: Vec<DeviceEntry> = Vec::new();
+        for (serial, model, usb) in adb.devices_detail() {
+            let label = if model.is_empty() {
+                serial.clone()
+            } else {
+                format!("{model} · {serial}")
+            };
+            out.push(DeviceEntry {
+                current: serial == cur,
+                serial,
+                label,
+                source: if usb { "usb" } else { "wifi" }.to_string(),
+            });
+        }
+        for addr in adb.mdns_services() {
+            if out.iter().any(|d| d.serial == addr) {
+                continue;
+            }
+            out.push(DeviceEntry {
+                current: addr == cur,
+                label: addr.clone(),
+                serial: addr,
+                source: "mdns".to_string(),
+            });
+        }
+        out
+    })
+    .await
+}
+
+/// 接听 / 挂断。
+/// - accept: KEYCODE_HEADSETHOOK(79)，和耳机线控按键同一个通道
+/// - end:    KEYCODE_ENDCALL(6)
+#[tauri::command]
+async fn call_action(state: tauri::State<'_, Arc<AppState>>, action: String) -> Result<(), String> {
+    let key = match action.as_str() {
+        "accept" => 79,
+        "end" => 6,
+        _ => return Err(format!("未知的通话动作: {action}")),
+    };
+    let st = state.inner().clone();
+    let r = blocking(move || {
+        let adb = st.adb.lock().unwrap();
+        adb.call_key(key).map_err(|e| e.to_string())
+    })
+    .await?;
+    r
 }
 
 /// 扫描可连接的地址：在线设备 + mDNS 广播到的无线调试端口。
@@ -482,11 +571,13 @@ pub fn run() {
                 PathBuf::from(&cfg.adb)
             };
             eprintln!(
-                "[cfg] adb={} serial={:?} discover={} poll={}ms",
+                "[cfg] adb={} serial={:?} discover={} poll={}ms call_enabled={} delay={}",
                 exe.display(),
                 cfg.serial,
                 cfg.discover,
-                cfg.poll_ms
+                cfg.poll_ms,
+                cfg.call_enabled,
+                cfg.answer_delay
             );
 
             let mut adb = Adb::new(exe.clone(), cfg.serial.clone());
@@ -510,6 +601,8 @@ pub fn run() {
                     hover: false,
                     collapsed: false,
                     animating: false,
+                    force_open: false,
+                    pop_center: cfg.pop_center,
                 })),
                 cfg: cfg.clone(),
             });
@@ -575,8 +668,14 @@ pub fn run() {
             let handle = app.handle().clone();
             let poll_ms = cfg.poll_ms;
             let discover = cfg.discover;
+            let auto_answer = cfg.auto_answer && cfg.call_enabled;
+            let answer_delay = cfg.answer_delay as i64;
+            let call_quiet = cfg.call_quiet && cfg.call_enabled;
             std::thread::spawn(move || {
                 let mut misses = 0u32;
+                let started = std::time::Instant::now();
+                let mut ringing_since: Option<std::time::Instant> = None;
+                let mut quiet_on = false;
                 loop {
                     // 单次快照出错、甚至 panic，都不许把整条轮询线程带走
                     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -595,6 +694,75 @@ pub fn run() {
                     .ok()
                     .flatten();
 
+                    let mut out = out;
+                    if let Some(snap) = out.as_mut() {
+                        // 调试用：DECK_DEBUG_CALL=ring 伪装一通来电，方便截图/联调
+                        let dbg_ready = std::env::var("DECK_DEBUG_CALL_DELAY")
+                            .ok()
+                            .and_then(|v| v.parse::<u64>().ok())
+                            .map(|secs| started.elapsed().as_secs() >= secs)
+                            .unwrap_or(true);
+                        if snap.call.state == 0 && dbg_ready {
+                            let dbg_until = std::env::var("DECK_DEBUG_CALL_UNTIL")
+                                .ok()
+                                .and_then(|v| v.parse::<u64>().ok());
+                            let dbg_still = dbg_until
+                                .map(|u| started.elapsed().as_secs() < u)
+                                .unwrap_or(true);
+                            let dbg = if dbg_still {
+                                std::env::var("DECK_DEBUG_CALL").ok()
+                            } else {
+                                None
+                            };
+                            match dbg.as_deref() {
+                                Some("ring") => {
+                                    snap.call.state = 1;
+                                    snap.call.number = "138 0013 8000".into();
+                                }
+                                Some("busy") => {
+                                    snap.call.state = 2;
+                                    snap.call.number = "138 0013 8000".into();
+                                }
+                                _ => {}
+                            }
+                        }
+                        match snap.call.state {
+                            1 => {
+                                if auto_answer {
+                                    let since = *ringing_since
+                                        .get_or_insert_with(std::time::Instant::now);
+                                    let left = answer_delay - since.elapsed().as_secs() as i64;
+                                    if left <= 0 {
+                                        if let Ok(adb) = state.poll.lock() {
+                                            let _ = adb.call_key(79);
+                                        }
+                                        ringing_since = None;
+                                    } else {
+                                        snap.call.countdown = left as i32;
+                                    }
+                                }
+                            }
+                            2 => {
+                                ringing_since = None;
+                                if call_quiet && !quiet_on {
+                                    if let Ok(adb) = state.poll.lock() {
+                                        let _ = adb.set_dnd(true);
+                                    }
+                                    quiet_on = true;
+                                }
+                            }
+                            _ => {
+                                ringing_since = None;
+                                if quiet_on {
+                                    if let Ok(adb) = state.poll.lock() {
+                                        let _ = adb.set_dnd(false);
+                                    }
+                                    quiet_on = false;
+                                }
+                            }
+                        }
+                    }
+
                     match out {
                         Some(snap) => {
                             misses = 0;
@@ -602,6 +770,21 @@ pub fn run() {
                                 "[poll] {} - {} | {:?} | vol={}",
                                 snap.now.title, snap.now.artist, snap.now.state, snap.volume
                             );
+                            // 来电/通话中：强制把窗口从屏幕边缘拽出来，并顶到最前
+                            {
+                                let mut g = state.geom.lock().unwrap();
+                                let want = snap.call.state != 0;
+                                if g.force_open != want {
+                                    g.force_open = want;
+                                    eprintln!("[geom] force_open={want}");
+                                }
+                            }
+                            if snap.call.state != 0 {
+                                eprintln!(
+                                    "[call] state={} num={:?} cd={}",
+                                    snap.call.state, snap.call.number, snap.call.countdown
+                                );
+                            }
                             *state.last.lock().unwrap() = Some(snap.clone());
                             if let Err(e) = handle.emit("snapshot", &snap) {
                                 eprintln!("[poll] emit failed: {e}");
@@ -650,6 +833,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             device_status,
+            devices_list,
+            call_action,
             hide_window,
             hover,
             dispatch,

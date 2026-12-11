@@ -1,8 +1,9 @@
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DeviceStatus, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
 import VolumeControl from "./VolumeControl";
+import { t } from "../i18n";
 
 interface Props {
   snap: Snapshot;
@@ -13,6 +14,8 @@ interface Props {
   hint: string;
   onAction: (action: string) => void;
   onVolume: (v: number) => void;
+  /** 设置里开了「显示接听/拒接」才会弹来电面板 */
+  callEnabled: boolean;
 }
 
 const fmt = (ms: number) => {
@@ -23,13 +26,17 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props) {
+function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnabled }: Props) {
   const { now } = snap;
   const hasTrack = Boolean(now.title);
 
   const codecLabel = codecLine(device);
-  const title = hasTrack ? now.title : online ? "手机没有在播放" : "未连接";
-  const artist = hasTrack ? now.artist : online ? "在手机上按一下播放，这里会跟上" : "检查无线调试是否还连着";
+  const title = hasTrack ? now.title : online ? t("player.nothing") : t("player.offline");
+  const artist = hasTrack
+    ? now.artist
+    : online
+      ? t("player.hint.play")
+      : t("player.hint.reconnect");
 
 
   const bits: string[] = [];
@@ -39,12 +46,67 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
   const pos = fmt(now.position_ms);
   if (pos) bits.push(pos);
 
+  const ringing = callEnabled && (snap.call?.state ?? 0) === 1;
+  const [shake, setShake] = useState(false);
+  useEffect(() => {
+    if (!ringing) {
+      setShake(false);
+      return;
+    }
+    setShake(true);
+    const id = window.setTimeout(() => setShake(false), 620);
+    return () => window.clearTimeout(id);
+  }, [ringing]);
+
   return (
     <div className={`shell ${online ? "" : "is-offline"}`}>
       {/* 拖动靠 Tauri 原生的 data-tauri-drag-region：
           走 webview 内的注入脚本，不进 Rust 命令、不触发模态移动循环，
           之前用它时既不卡死也能拖。 */}
-      <div className="card" data-tauri-drag-region>
+      <div
+        className={`card ${ringing ? "is-ringing" : ""} ${ringing && shake ? "is-shake" : ""}`}
+        data-tauri-drag-region
+      >
+        {callEnabled && (snap.call?.state ?? 0) > 0 && (
+          <div className={`call ${snap.call.state === 1 ? "is-ringing" : "is-busy"}`}>
+            <div className="call-info">
+              <span className="call-what">
+                {snap.call.state === 1 ? t("call.incoming") : t("call.inCall")}
+              </span>
+              <span className="call-who">{snap.call.number || t("call.unknown")}</span>
+              {snap.call.countdown >= 0 && (
+                <span className="call-cd">{t("call.autoIn", { n: snap.call.countdown })}</span>
+              )}
+            </div>
+            <div className="call-acts">
+              {snap.call.state === 1 && (
+                <button
+                  className="ca is-accept"
+                  title={t("call.accept")}
+                  aria-label={t("call.accept")}
+                  onClick={() => invoke("call_action", { action: "accept" })}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none"
+                       stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.5 2.1L8 9.6a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6a2 2 0 0 1 1.7 2Z" />
+                  </svg>
+                </button>
+              )}
+              <button
+                className="ca is-end"
+                title={t("call.end")}
+                aria-label={t("call.end")}
+                onClick={() => invoke("call_action", { action: "end" })}
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none"
+                     stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M2 8.5c6-4 14-4 20 0v3a1.5 1.5 0 0 1-1.9 1.4c-1.5-.5-3-1.1-4.4-1.9a1.6 1.6 0 0 1-.8-1.6l.1-1.4c-2-.5-4-.5-6 0l.1 1.4c.1.7-.3 1.3-.8 1.6-1.4.8-2.9 1.4-4.4 1.9A1.5 1.5 0 0 1 2 11.5v-3Z" />
+                  <path d="M3 21l18-18" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
         <div className="row" data-tauri-drag-region>
           <div className="text" data-tauri-drag-region>
             <div className="title" data-tauri-drag-region>{title}</div>
@@ -63,9 +125,11 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
               <span
                 className="bat"
                 title={[
-                  `电量 ${device.battery.level}%`,
-                  device.battery.charging ? "充电中" : "未充电",
-                  device.battery.temp_c != null ? `${device.battery.temp_c.toFixed(1)} ℃` : "",
+                  t("player.battery", { level: device.battery.level ?? 0 }),
+                  device.battery.charging ? t("player.charging") : t("player.notCharging"),
+                  device.battery.temp_c != null
+                    ? t("player.temp", { v: device.battery.temp_c.toFixed(1) })
+                    : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -92,8 +156,8 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
             <button
               className="close"
               onClick={() => invoke("hide_window")}
-              aria-label="隐藏到托盘"
-              title="隐藏到托盘（从托盘图标可以再打开）"
+              aria-label={t("player.close")}
+              title={t("player.close.tip")}
             >
               <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden>
                 <path
@@ -109,7 +173,7 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
         </div>
 
         <div className="controls">
-          <button className="btn" onClick={() => onAction("previous")} aria-label="上一首">
+          <button className="btn" onClick={() => onAction("previous")} aria-label={t("player.prev")}>
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
               <path fill="currentColor" d="M7 6h2v12H7V6zm3 6l9 6V6l-9 6z" />
             </svg>
@@ -118,7 +182,7 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
           <button
             className="btn btn-primary"
             onClick={() => onAction("play-pause")}
-            aria-label={now.playing ? "暂停" : "播放"}
+            aria-label={now.playing ? t("player.pause") : t("player.play")}
           >
             {now.playing ? (
               <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
@@ -131,7 +195,7 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume }: Props)
             )}
           </button>
 
-          <button className="btn" onClick={() => onAction("next")} aria-label="下一首">
+          <button className="btn" onClick={() => onAction("next")} aria-label={t("player.next")}>
             <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
               <path fill="currentColor" d="M15 6h2v12h-2V6zM5 6l9 6-9 6V6z" />
             </svg>

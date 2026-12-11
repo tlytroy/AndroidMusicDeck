@@ -52,6 +52,10 @@ pub struct GeomPrefs {
     pub collapsed: bool,
     /// 正在播滑动动画（这期间别把位置写进配置）
     pub animating: bool,
+    /// 来电等场景强制展开：忽略 hover、不允许缩回去
+    pub force_open: bool,
+    /// 强制展开时顺便挪到屏幕中央
+    pub pop_center: bool,
 }
 
 impl Default for GeomPrefs {
@@ -60,6 +64,8 @@ impl Default for GeomPrefs {
             snap: true,
             autohide: false,
             hover: false,
+            force_open: false,
+            pop_center: false,
             collapsed: false,
             animating: false,
         }
@@ -127,18 +133,30 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
     let mut collapsed = false;
     let mut announced = (Edge::None, false);
 
+    let mut force_restore: Option<(i32, i32, bool)> = None;
+
     loop {
         std::thread::sleep(Duration::from_millis(16));
 
-        // 用户点了 × / 托盘「隐藏到托盘」时窗口是不可见的：这时候别自动 show 把它拽回来
+        // 来电时要求强制展开：连托盘里藏着也得拽出来
+        let (force, pop_center) = {
+            let g = prefs.lock().unwrap();
+            (g.force_open, g.pop_center)
+        };
         if !win.is_visible().unwrap_or(true) {
-            continue;
+            if force {
+                let _ = win.show();
+            } else {
+                continue;
+            }
         }
 
-        let (snap, autohide, hover) = {
+        let (snap, autohide, hover_raw) = {
             let g = prefs.lock().unwrap();
             (g.snap, g.autohide, g.hover)
         };
+        // 强制展开时把 hover 当 true 用：既会把缩进去的滑出来，也不会再缩回去
+        let hover = hover_raw || force;
         let Some(pos) = win.outer_position().ok() else {
             continue;
         };
@@ -266,6 +284,37 @@ fn run(app: AppHandle, prefs: Arc<Mutex<GeomPrefs>>) {
             }
             // 同时贴着两条边时，横向优先（横着滑走比竖着更符合直觉）
             edge = if edge_x != Edge::None { edge_x } else { edge_y };
+        }
+
+        // 强制展开（来电）：先把缩进去的滑出来，再按配置决定要不要挪到中央
+        if force {
+            if collapsed && edge != Edge::None {
+                let (x, y) = expanded(edge, pos.x, pos.y);
+                collapsed = false;
+                mark(true, collapsed);
+                slide_to(&win, (pos.x, pos.y), (x, y));
+                mark(false, collapsed);
+                last_pos = Some(PhysicalPosition::new(x, y));
+                settle_at = Instant::now();
+            }
+            if pop_center && force_restore.is_none() {
+                force_restore = Some((pos.x, pos.y, collapsed));
+                let cx = mx + (mw - w) / 2;
+                // 竖向放在"中央偏下"：像系统横幅那样出现在视线下方，不挡正中间
+                let cy = my + ((mh - h) as f64 * 0.72) as i32;
+                mark(true, collapsed);
+                slide_to(&win, (pos.x, pos.y), (cx, cy));
+                mark(false, collapsed);
+                last_pos = Some(PhysicalPosition::new(cx, cy));
+                settle_at = Instant::now();
+            }
+        } else if let Some((rx, ry, _)) = force_restore.take() {
+            // 通话结束：回到来电前的位置
+            mark(true, collapsed);
+            slide_to(&win, (pos.x, pos.y), (rx, ry));
+            mark(false, collapsed);
+            last_pos = Some(PhysicalPosition::new(rx, ry));
+            settle_at = Instant::now();
         }
 
         // 贴边隐藏：鼠标一离开就沿那条边缩进去

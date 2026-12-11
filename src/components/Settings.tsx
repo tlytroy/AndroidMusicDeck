@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { Cfg, DeviceStatus } from "../types";
+import type { Cfg, DeviceEntry, DeviceStatus } from "../types";
 import DeviceDiag from "./DeviceDiag";
+import { t } from "../i18n";
 
 interface Props {
   cfg: Cfg;
@@ -18,7 +19,13 @@ export default function Settings({ cfg, device, onBack }: Props) {
   const [snap, setSnap] = useState(cfg.snap);
   const [autohide, setAutohide] = useState(cfg.autohide);
   const [autostart, setAutostart] = useState(cfg.autostart);
-  const [cands, setCands] = useState<string[]>([]);
+  const [lang, setLang] = useState(cfg.lang || "auto");
+  const [callOn, setCallOn] = useState(Boolean(cfg.call_enabled));
+  const [autoAns, setAutoAns] = useState(Boolean(cfg.auto_answer));
+  const [delay, setDelay] = useState<number>(cfg.answer_delay ?? 3);
+  const [quiet, setQuiet] = useState(cfg.call_quiet !== false);
+  const [popCenter, setPopCenter] = useState(Boolean(cfg.pop_center));
+  const [devs, setDevs] = useState<DeviceEntry[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -32,23 +39,29 @@ export default function Settings({ cfg, device, onBack }: Props) {
       invoke("fit_height", { height: h }).catch(() => {});
     }, 30);
     return () => window.clearTimeout(id);
-  }, [device, cands, note]);
+  }, [device, devs, note, lang]);
 
   const scan = async () => {
-    setNote("扫描中…");
+    setNote(t("set.scanning"));
     try {
-      const list = await invoke<string[]>("discover");
-      setCands(list);
-      setNote(list.length ? "" : "没扫到：手机无线调试开着？和电脑同一 Wi-Fi？");
+      const list = await invoke<DeviceEntry[]>("devices_list");
+      setDevs(list);
+      setNote(list.length ? "" : t("set.scanNone"));
     } catch (e) {
-      setNote(`扫描失败：${e}`);
+      setNote(t("set.scanErr", { e: String(e) }));
     }
   };
+
+  // 进设置页就自动扫一次，省得每次都要点「发现」
+  useEffect(() => {
+    scan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const save = async () => {
     if (busy) return;
     setBusy(true);
-    setNote("保存中…");
+    setNote(t("set.saving"));
     try {
       const r = await invoke<string>("save_config", {
         serial,
@@ -58,94 +71,185 @@ export default function Settings({ cfg, device, onBack }: Props) {
         snap,
         autohide,
         autostart,
+        lang,
+        callEnabled: callOn,
+        autoAnswer: autoAns,
+        answerDelay: Number(delay) || 0,
+        callQuiet: quiet,
+        popCenter,
       });
       const ok = String(r).split("|")[1] === "true";
       if (ok) {
-        // 连上了就直接退回播放卡片，别让用户再点一次返回
-        setNote("已保存，连上了");
+        setNote(t("set.savedOk"));
+        // 语言改了要整页重来才生效，交给调用方刷新
+        if (lang !== cfg.lang) {
+          window.setTimeout(() => window.location.reload(), 350);
+          return;
+        }
         window.setTimeout(onBack, 450);
       } else {
-        setNote("已保存，但没连上：地址对吗？手机无线调试开着吗？");
+        setNote(t("set.savedFail"));
         setBusy(false);
       }
     } catch (e) {
-      setNote(`保存失败：${e}`);
+      setNote(t("set.saveErr", { e: String(e) }));
       setBusy(false);
     }
   };
+
+  const srcLabel = (s: string) =>
+    s === "usb"
+      ? t("set.devices.usb")
+      : s === "mdns"
+        ? t("set.devices.mdns")
+        : t("set.devices.wifi");
 
   return (
     <div className="shell">
       <div className="card settings" data-tauri-drag-region ref={cardRef}>
         <div className="s-head" data-tauri-drag-region>
           <button className="s-back" onClick={onBack}>
-            ‹ 返回
+            {t("set.back")}
           </button>
           <span className="s-title" data-tauri-drag-region>
-            设置
+            {t("set.title")}
           </span>
         </div>
 
         <div className="s-row">
-          <span className="s-label">手机地址</span>
+          <span className="s-label">{t("set.serial")}</span>
           <input
             className="s-input"
             value={serial}
             spellCheck={false}
-            placeholder="点「发现」或手填 ip:端口"
+            placeholder={t("set.serial.ph")}
             onChange={(e) => setSerial(e.target.value.trim())}
           />
           <button className="s-btn" onClick={scan}>
-            发现
+            {t("set.discover")}
           </button>
         </div>
 
+        {/* 设备列表：USB / 无线 / mDNS 合并成一个下拉，点一行就切过去 */}
         <div className="s-row">
-          <span className="s-label">adb 路径</span>
+          <span className="s-label">{t("set.devices")}</span>
+          <select
+            className="s-select"
+            value={devs.some((d) => d.serial === serial) ? serial : ""}
+            onChange={(e) => e.target.value && setSerial(e.target.value)}
+          >
+            <option value="">
+              {devs.length ? "—" : t("set.devices.empty")}
+            </option>
+            {devs.map((d) => (
+              <option key={`${d.source}:${d.serial}`} value={d.serial}>
+                {d.label} · {srcLabel(d.source)}
+                {d.current ? ` (${t("set.devices.cur")})` : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="s-row">
+          <span className="s-label">{t("set.adb")}</span>
           <input
             className="s-input"
             value={adb}
             spellCheck={false}
-            placeholder="留空自动探测（exe 同目录 adb\\adb.exe）"
+            placeholder={t("set.adb.ph")}
             onChange={(e) => setAdb(e.target.value.trim())}
           />
         </div>
 
+        <div className="s-row">
+          <span className="s-label">{t("set.lang")}</span>
+          <select className="s-select" value={lang} onChange={(e) => setLang(e.target.value)}>
+            <option value="auto">{t("set.lang.auto")}</option>
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+
+        {/* 来电：默认关，开了才在来电时弹出绿接听/红拒接 */}
+        <div className="s-row s-row-call">
+          <label className="s-check">
+            <input
+              type="checkbox"
+              checked={callOn}
+              onChange={(e) => setCallOn(e.target.checked)}
+            />
+            {t("set.call.enable")}
+          </label>
+          <label className={`s-check ${callOn ? "" : "is-dim"}`}>
+            <input
+              type="checkbox"
+              disabled={!callOn}
+              checked={autoAns}
+              onChange={(e) => setAutoAns(e.target.checked)}
+            />
+            {t("set.call.auto")}
+          </label>
+          <span className={`s-label s-inline ${callOn && autoAns ? "" : "is-dim"}`}>
+            {t("set.call.delay")}
+          </span>
+          <input
+            className="s-num"
+            type="number"
+            min={0}
+            max={60}
+            disabled={!callOn || !autoAns}
+            value={delay}
+            onChange={(e) => setDelay(Number(e.target.value))}
+          />
+          <span className={`s-unit ${callOn && autoAns ? "" : "is-dim"}`}>
+            {t("set.call.delay.unit")}
+          </span>
+          <label className={`s-check ${callOn ? "" : "is-dim"}`}>
+            <input
+              type="checkbox"
+              disabled={!callOn}
+              checked={quiet}
+              onChange={(e) => setQuiet(e.target.checked)}
+            />
+            {t("set.call.quiet")}
+          </label>
+          <label className={`s-check ${callOn ? "" : "is-dim"}`}>
+            <input
+              type="checkbox"
+              disabled={!callOn}
+              checked={popCenter}
+              onChange={(e) => setPopCenter(e.target.checked)}
+            />
+            {t("set.call.pop")}
+          </label>
+        </div>
 
         <DeviceDiag device={device} />
 
         <div className="s-foot">
           <label className="s-check">
             <input type="checkbox" checked={discover} onChange={(e) => setDiscover(e.target.checked)} />
-            mDNS
+            {t("set.mdns")}
           </label>
           <label className="s-check">
             <input type="checkbox" checked={onTop} onChange={(e) => setOnTop(e.target.checked)} />
-            置顶
+            {t("set.onTop")}
           </label>
-          <label className="s-check" title="拖到屏幕边缘 16px 内自动贴边">
+          <label className="s-check" title={t("set.snap.tip")}>
             <input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} />
-            吸附
+            {t("set.snap")}
           </label>
-          <label className="s-check" title="贴边后鼠标移开就缩进屏幕，只留一条边">
+          <label className="s-check" title={t("set.autohide.tip")}>
             <input type="checkbox" checked={autohide} onChange={(e) => setAutohide(e.target.checked)} />
-            贴边隐藏
+            {t("set.autohide")}
           </label>
-          <label className="s-check" title="登录系统后自动运行，启动时只进托盘不弹窗">
+          <label className="s-check" title={t("set.autostart.tip")}>
             <input type="checkbox" checked={autostart} onChange={(e) => setAutostart(e.target.checked)} />
-            开机自启
+            {t("set.autostart")}
           </label>
-          <span className="s-note">
-            {cands.length > 0
-              ? cands.map((c) => (
-                  <button key={c} className="s-chip" title="点一下填入地址栏" onClick={() => setSerial(c)}>
-                    {c}
-                  </button>
-                ))
-              : note}
-          </span>
+          <span className="s-note">{note}</span>
           <button className="s-btn s-primary" disabled={busy} onClick={save}>
-            {busy ? "保存中…" : "保存"}
+            {busy ? t("set.saving") : t("set.save")}
           </button>
         </div>
       </div>

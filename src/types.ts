@@ -17,7 +17,8 @@ export interface Snapshot {
   volume: number;
   volume_max: number;
   uptime_ms: number;
-  /** 在线补出来的时长（毫秒）；0 = 还不知道，进度条不渲染 */
+  /** 来电状态（0 空闲 / 1 响铃 / 2 通话中） */
+  call: CallInfo;
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = {
@@ -37,6 +38,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   volume: 0,
   volume_max: 150,
   uptime_ms: 0,
+  call: { state: 0, number: "", countdown: -1 },
 };
 
 /** 浏览器里跑 `pnpm dev` 时的假数据，方便调 UI。 */
@@ -57,10 +59,17 @@ export const MOCK_SNAPSHOT: Snapshot = {
   volume: 38,
   volume_max: 150,
   uptime_ms: 0,
+  call: { state: 0, number: "", countdown: -1 },
 };
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export interface CallInfo {
+  state: number;      // 0 空闲 / 1 来电 / 2 通话中
+  number: string;
+  countdown: number;  // 自动接听倒计时（秒），-1 = 不显示
+}
 
 export interface Cfg {
   serial: string;
@@ -74,7 +83,23 @@ export interface Cfg {
   autohide: boolean;
   /** 开机自动启动（系统侧：HKCU Run / XDG autostart） */
   autostart: boolean;
+  /** auto / zh / en */
+  lang: string;
+  call_enabled: boolean;
+  auto_answer: boolean;
+  answer_delay: number;
+  call_quiet: boolean;
+  pop_center: boolean;
   ini: string;
+}
+
+/** `devices_list` 返回的可选设备 */
+export interface DeviceEntry {
+  serial: string;
+  label: string;
+  /** usb / wifi / mdns */
+  source: string;
+  current: boolean;
 }
 
 /* ---------------- 手机本机状态（FR-1..FR-3） ---------------- */
