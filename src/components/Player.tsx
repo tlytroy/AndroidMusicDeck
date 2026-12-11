@@ -58,11 +58,7 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
   if (now.app) bits.push(now.app);
   const where = routeName(device);
   if (where && where !== "—") bits.push(where);
-  if (duration > 0) bits.push(`${fmt(position)} / ${fmt(duration)}`);
-  else {
-    const pos = fmt(now.position_ms);
-    if (pos) bits.push(pos);
-  }
+
 
   const ringing = callEnabled && (snap.call?.state ?? 0) === 1;
   const [shake, setShake] = useState(false);
@@ -238,12 +234,15 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
           <VolumeControl value={snap.volume} max={snap.volume_max} onChange={onVolume} />
         </div>
 
-        {/* 进度：总时长来自桥接程序，位置用 dumpsys 的 position + uptime 推算 */}
-        {duration > 0 && (
-          <div className="progress" aria-hidden>
+        {/* 进度行：左边细条，右边时间（总时长来自桥接程序） */}
+        <div className="progress-row">
+          <div className="progress">
             <i style={{ width: `${pct}%` }} />
           </div>
-        )}
+          <span className="progress-time">
+            {duration > 0 ? `${fmt(position)} / ${fmt(duration)}` : ""}
+          </span>
+        </div>
 
         {/* 缩到屏幕外时，露出来的那条边画一根把手，让用户知道这里能拉回来 */}
         {dock.collapsed && dock.edge && (

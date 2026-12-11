@@ -262,7 +262,7 @@ fn fit_height(height: f64, window: tauri::WebviewWindow) -> Result<(), String> {
 fn resize_for(view: String, window: tauri::WebviewWindow) -> Result<(), String> {
     let (w, h) = match view.as_str() {
         "settings" => (424.0, 322.0),
-        _ => (424.0, 148.0),
+        _ => (424.0, 158.0),
     };
     window
         .set_size(tauri::LogicalSize::new(w, h))

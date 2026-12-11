@@ -105,6 +105,7 @@ body,
 .text {
   flex: 1 1 auto;
   min-width: 0;
+  padding-right: 96px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
@@ -269,17 +270,6 @@ body,
 }
 
 /* ---------- 进度线 ---------- */
-
-.progress {
-  position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: 7px;
-  height: 2px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.1);
-  overflow: hidden;
-}
 
 .progress-fill {
   height: 100%;
@@ -787,16 +777,30 @@ body,
 
 /* ---------- 进度 ---------- */
 
+.progress-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 15px;
+  margin-top: 1px;
+}
+
 .progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  border-radius: 0 0 24px 24px;
-  background: rgba(255, 255, 255, 0.10);
+  flex: 1 1 auto;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
   overflow: hidden;
   pointer-events: none;
+}
+
+.progress-time {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+  letter-spacing: 0.2px;
 }
 
 .progress > i {
@@ -839,9 +843,12 @@ body,
 }
 
 .controls,
-.corner,
-.call,
-.progress {
+.call {
   position: relative;
   z-index: 1;
+}
+
+.corner,
+.progress-row {
+  z-index: 2;
 }
