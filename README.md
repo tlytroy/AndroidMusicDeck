@@ -25,23 +25,19 @@
 - **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控
 - **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，不需要 Python / Node 运行时
 - **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根把手
+- **来电能在电脑上接**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断瞬间回到原样
 
 KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个不用，代价是功能边界更窄（见下）。
 
 ---
 
-## 为什么没有专辑封面
+## 有件事先说清楚：没有进度条，也没有专辑封面
 
-这是**主动删掉**的功能，不是没做完。原因是一条一条试出来的：
+不是没做，是**纯 ADB 拿不到数据**。三条都试穿了：位置拿得到但时长拿不到、封面只在 App 进程里、通知里的 bitmap shell 读不出来。
 
-| 思路 | 结果 |
-|---|---|
-| `dumpsys media_session` 里的 `MediaMetadata` | 只打印 `size=11, description=歌名, 歌手` —— **没有 bitmap 字段**，系统根本不往 dumpsys 里 dump 图 |
-| 通知栏那个封面（`largeIcon` 是 BITMAP） | `dumpsys notification` 不 dump bitmap；`cmd notification` 只提供 listener/DND 之类的开关；`IThumbnailCache` 是 binder 接口，shell 调不到 |
-| 截屏 + 裁剪 | 真做过：`screencap` 后按坐标裁锁屏/通知栏那块卡片，能裁出 160×160 的封面。但要求**亮屏 + 解锁**、坐标跟机型/系统版本/通知样式强绑定，换台机器或系统更新就废，属于"能跑但不敢发" |
-| 第三方图源（网易云接口 / iTunes / MusicBrainz） | 要处理 UA、加密参数、404、同名错配。更关键的是：**拿到的封面不一定就是手机里那一版**（live / remix / 翻唱同名），给错封面比不给更糟 |
+完整证据链和还没试通的路子写在 [进度条和封面，为什么做不出来](#进度条和封面为什么做不出来)，想看"到底还能不能救"直接跳过去；想帮忙验一条新路子，看 [需要你帮忙](#需要你帮忙adb-还能挖出什么)。
 
-结论：**宁可空着**，用播放动画占位（播放时跳动 + 呼吸光，暂停时静止），用户真想换，可以把自己喜欢的图拖进窗口（自动裁成正方形，存 exe 同目录 `cover.png`）。
+界面上目前是占位图标 + 播放呼吸光，不再搞"外部图源猜封面"那套（猜错了比空着更难看）。
 
 ---
 
@@ -56,7 +52,7 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 | 读媒体音量 | ✅ | `cmd media_session volume --stream 3 --get` |
 | 写媒体音量 | ⚠️ 要绕 | `--set N` 会**假成功**（见坑 4），实际得按 `input keyevent 24/25` |
 | 拖动进度条 seek | ❌ | `cmd media_session` 只有 `dispatch / volume / list-sessions / monitor`，没有 seek；`MediaController.seekTo` 是 binder，shell 没权限 |
-| 播放位置 / 时长 | ⚠️ 不可靠 | 网易云长期把 `PlaybackState.position` 报 0、`updated` 不刷新；`dumpsys` 里也没有 duration 字段 |
+| 播放位置 / 时长 | ⚠️ 位置勉强、时长没有 | `PlaybackState` 没 duration 字段；position 网易云常报 0。详见[下节](#进度条和封面为什么做不出来) |
 | 选择播放设备（扬声器/耳机） | ❌ | 需要 `MODIFY_AUDIO_ROUTING`（signature 级）或由播放 App 自己 `AudioTrack.setPreferredDevice`；`cmd audio` / `cmd media_audio` 在 HyperOS 上根本不存在 |
 | 连/断某台蓝牙耳机 | ❌ | `cmd bluetooth_manager` 只有 `enable / disable / enableBle / disableBle / factoryReset / wait-for-state`，没有按设备 connect |
 | 蓝牙编码 / 采样率 / 位深 | ✅ | `dumpsys bluetooth_manager` 里 `Active:` 那台设备的 `mCodecConfig` |
@@ -88,6 +84,63 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 2. 只能显示号码，显示不了来电人姓名（联系人库 shell 读不到）
 3. `keyevent 79` 能否在你这个 ROM 上真正接通，得用一通真实来电验证——这也是我唯一没能在你机器上验证的一环
 4. 自动接听跑在轮询线程里，靠 `mCallState` 从 0 变 1 触发；如果手机在深睡，可能晚一两秒
+
+---
+
+## 进度条和封面，为什么做不出来
+
+这两件事最容易被人问，也最容易被误以为是"没做"，其实是**纯 ADB 拿不到数据**。这一节把试过的东西都写清楚，省得后面每个提 issue 的人再试一遍。
+
+### 进度条：卡在没有"时长"
+
+要画进度条，需要两个数：**当前位置** 和 **总时长**。
+
+- **当前位置**：勉强有。`dumpsys media_session` 里 `PlaybackState` 有 `position=` 和 `updated=`（开机毫秒），加上 `/proc/uptime` 能做 `pos + (uptime - updated) * speed` 的换算。实测网易云会给值，但**经常是 0 或不刷新**（暂停、切歌瞬间尤其明显）。
+- **总时长**：**没有**。`PlaybackState` 结构体里根本没有 duration 字段；`dumpsys` 也不打 `MediaMetadata` 的 `METADATA_KEY_DURATION`（只打 description/artist/album 那几项）。
+
+试过但拿不到时长的路子：
+
+| 尝试 | 结果 |
+|---|---|
+| `dumpsys media_session` 全文找 duration / `METADATA_KEY_DURATION` | 没有任何输出 |
+| `cmd media_session list-sessions` / `monitor` | 只有会话名、包名、状态，没有元数据全量 |
+| `dumpsys media.audio_flinger` / `media.audio_policy` | 只有音频流参数，不含曲目信息 |
+| `dumpsys notification --noredact` | 通知里有进度条（`android.progress`），但那是通知模板的快照，**播放器不一定同步**，而且 shell 读不到 bitmap 之外的 extras 全量 |
+| 请求 MediaSession 的 `MediaMetadata` | 要 `MediaController` / binder 调用，shell 没权限（`MEDIA_CONTENT_CONTROL` 只给系统） |
+
+所以现在的做法是：**不画进度条**。宁可没有，也不做一个"走到一半乱跳"的假进度条。
+
+### 封面：原件只在 App 进程里
+
+- `MediaMetadata` 里 `METADATA_KEY_ALBUM_ART` / `ALBUM_ART_URI` 都不在 `dumpsys` 输出里；
+- 通知的大图标（`largeIcon`）确实是封面，但 shell 不在 notification listener 白名单，`dumpsys notification` 只给尺寸不给像素；
+- `content://media/external/audio/albumart/...` 只对**本地音乐**有效，流媒体（网易云/QQ 音乐）没有这张表；
+- 截图锁屏媒体卡片能抠出 160×160 的封面（`screencap` + 裁切），但要求屏幕亮着、锁屏/通知栏当时正好在显示——不可靠，也难看。
+
+结论：不接第三方封面 API 的前提下，ADB 拿不到封面。这也是本项目的取舍——**不联网查封面、不上传歌名**，所以界面上是占位图标 + 播放呼吸光。
+
+---
+
+## 需要你帮忙：ADB 还能挖出什么？
+
+这个项目的天花板就是 `adb shell` 能看见什么。下面这些是我试过但没打通的，**如果你有新思路，欢迎开 issue 带命令和输出**：
+
+1. **曲目时长**：有没有哪个 ROM / 播放器会把 duration 打进 `dumpsys media_session`、`dumpsys audio` 或 logcat（`adb logcat -b all | grep -i duration`）？不同厂商差异很大，样本越多越好。
+2. **封面字节**：`dumpsys notification` 在某些 ROM 上会不会带 `largeIcon` 的 bitmap？或者 `cmd notification` 有没有未公开的子命令能导出通知的 extras？
+3. **`app_process` 路线**：Android 自带 `app_process`，理论上可以 `app_process /system/bin com.example.Probe` 跑一个自己编译的 dex，直接调 `MediaSessionManager.getActiveSessions()` 拿全量 `MediaMetadata`（含 duration 和 album art）。这条路**不需要在手机上装应用**（dex 推过去、跑完删掉），但需要 JDK + Android build-tools 编 dex。我这边没验证，因为不想为了 PoC 往系统里塞 JDK/SDK；**如果你环境齐全，这条最有可能一举解决进度条 + 封面**。
+4. **免安装的通知监听**：`cmd notification allow_listener` 能不能给一个临时的 shell 侧组件授权？（试过 `allow_listener` 需要组件已安装，纯 shell 不行。）
+5. **其他 ROM 的隐藏开关**：HyperOS 上 `cmd media_session` 只有 4 个子命令，AOSP / 三星 / Pixel 上是不是更多？跑一下 `adb shell cmd media_session` 把 usage 贴出来就很有用。
+
+**提交格式建议**：
+
+```bash
+adb shell getprop ro.product.model
+adb shell getprop ro.build.version.release
+adb shell dumpsys media_session | head -80
+# 你要证明的那条命令 + 输出
+```
+
+> 目标一直没变：**手机上不装任何东西、电脑上只用 adb**。任何需要 root、需要装 APK、需要给通知读取权限的方案，都不在这个项目的范围内（那种事 KDE Connect 已经做了）。
 
 ---
 
@@ -216,9 +269,14 @@ lang = auto            ; auto / zh / en
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M1 | 播放控制、音量、连接管理、托盘、单实例、设置页 | ✅ |
-| M2 | 电量/温度/电压、输出设备与编码、Wi-Fi 诊断、四边磁吸、开机自启、中英双语 | ✅ |
-| M3 | 多设备切换、i18n 补全、Release 自动化 | 🚧 |
+| M1 | 播放控制、音量、连接管理、托盘、单实例、设置页 | ✅ 0.1 |
+| M2 | 电量/温度/电压、输出设备与编码、Wi-Fi 诊断、四边磁吸、开机自启、中英双语 | ✅ 0.2 |
+| M3 | 来电接听/拒接面板、来电直出直回、勿扰、多设备下拉 | ✅ 0.3 |
+| M4 | 进度条 / 专辑封面（卡在 ADB 能力边界，见下） | ❓ 需要社区一起找路 |
+
+对应版本：[v0.1.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.1.0) ·
+[v0.2.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.2.0) ·
+[v0.3.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.3.0)
 
 ## License
 
