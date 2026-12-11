@@ -106,9 +106,23 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 | `cmd media_session list-sessions` / `monitor` | 只有会话名、包名、状态，没有元数据全量 |
 | `dumpsys media.audio_flinger` / `media.audio_policy` | 只有音频流参数，不含曲目信息 |
 | `dumpsys notification --noredact` | 通知里有进度条（`android.progress`），但那是通知模板的快照，**播放器不一定同步**，而且 shell 读不到 bitmap 之外的 extras 全量 |
-| 请求 MediaSession 的 `MediaMetadata` | 要 `MediaController` / binder 调用，shell 没权限（`MEDIA_CONTENT_CONTROL` 只给系统） |
+| 请求 MediaSession 的 `MediaMetadata` | shell **有** `MEDIA_CONTENT_CONTROL`（`cmd media_session` 就是它的壳），但没有命令行入口打印全量 metadata；要自编 dex 走 `app_process` |
 
 所以现在的做法是：**不画进度条**。宁可没有，也不做一个"走到一半乱跳"的假进度条。
+
+### 0 安装探测（2026-12-11 复核 · Xiaomi 15 / HyperOS / Android 16）
+
+上面那张表是"命令行看不到"，下面这张是"到底卡在哪"。全部在不装 JDK、不编 dex、不装 APK 的前提下跑出来的：
+
+| 判据 | 命令 | 实测结果 | 结论 |
+|---|---|---|---|
+| `app_process` 能不能用 | `ls /system/bin/app_process*` | `app_process64` 在，shell(uid=2000) 可执行 | 机制在；**自编代码要 dex**，本机没有 JDK/d8，卡在编译链 |
+| 通知里有没有时长 | `dumpsys notification --noredact` | 网易云媒体通知 extras 只有 `title / text / template=MediaStyle / progress=0 / progressMax=0` | 通知**不带**进度，这条路可以彻底放弃 |
+| 系统 UI 的时长和封面哪来的 | 锁屏媒体卡 | 显示 `03:10 / 04:15` + 封面 | 能被 SystemUI 渲染出来，就说明数据在 `MediaMetadata` 的 `METADATA_KEY_DURATION` / `ALBUM_ART` 里 |
+| shell 有没有读会话的权限 | `cmd media_session list-sessions` / `monitor` | 正常返回会话与状态 | shell **已持有** `MEDIA_CONTENT_CONTROL`；缺的不是权限，是"能跑 Java 去读 MediaMetadata" |
+| 耳机电量 | `dumpsys bluetooth_manager` | 能看到 `HeadsetDeviceState[... batteryCharge=3]`（HFP 上报，0–9 档）；但当前 ROSE EarFeel i7 的 `Profile: BatteryService` 段为空、`Active: NULL` | **看协议**：走 HFP 上报的耳机能读，走 LE Audio / 私有协议的读不到 |
+
+**结论修正：进度条和封面是"编译链门槛"，不是"权限门槛"。** 只要能在手机上跑一段自编 Java（dex 推到 `/data/local/tmp`，跑完删掉，依然不装 App），`MediaSessionManager.getActiveSessions()` 返回的 `MediaMetadata` 里大概率就有 `DURATION` 和 `ALBUM_ART`。这条至今没验通，唯一原因是本机没有 `javac`/`d8`。
 
 ### 封面：原件只在 App 进程里
 
