@@ -272,3 +272,63 @@ impl Adb {
             .collect()
     }
 }
+
+// ---------- 可选桥接程序：用 app_process 读 MediaMetadata ----------
+//
+// `dumpsys media_session` 只给 description，拿不到总时长和封面。
+// 桥接程序（bridge/classes.dex，8.5 KB）在 shell UID 下跑一次，直接读
+// ISessionManager → ISessionController → MediaMetadata，把 DURATION 和
+// ALBUM_ART 取出来。手机侧不装任何 APK，dex 用完可以删。
+
+/// 推到手机的 dex 路径
+pub const BRIDGE_DEX: &str = "/data/local/tmp/deckbridge.dex";
+/// 桥接程序导出的封面（PNG）
+pub const BRIDGE_ART: &str = "/data/local/tmp/deckart.png";
+
+impl Adb {
+    /// 跑一条 take-raw-bytes 的命令（`exec-out` / `push` 之类）
+    pub(crate) fn raw(&self, args: &[&str]) -> Option<Vec<u8>> {
+        let out = self.base().args(args).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(out.stdout)
+    }
+
+    /// 把 dex 推到手机。返回是否成功（失败就整个桥接功能降级）。
+    pub fn bridge_push(&self, dex: &std::path::Path) -> bool {
+        if !dex.exists() {
+            return false;
+        }
+        let local = dex.to_string_lossy().to_string();
+        self.raw(&["push", &local, BRIDGE_DEX]).is_some()
+    }
+
+    /// 跑一次桥接，返回 (JSON 行, 封面 PNG 字节)。
+    pub fn bridge_query(&self, with_art: bool) -> Option<(String, Option<Vec<u8>>)> {
+        let mut cmd = format!(
+            "CLASSPATH={} app_process /system/bin com.deck.Bridge --json",
+            BRIDGE_DEX
+        );
+        if with_art {
+            cmd.push_str(&format!(" --art {BRIDGE_ART}"));
+        }
+        let text = self.shell(&cmd).ok()?;
+        let json = text
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('{'))?
+            .trim()
+            .to_string();
+        if json.contains("\"error\"") {
+            return None;
+        }
+        let art = if with_art {
+            self.raw(&["exec-out", "cat", BRIDGE_ART])
+                .filter(|b| b.len() > 1024)
+        } else {
+            None
+        };
+        Some((json, art))
+    }
+}

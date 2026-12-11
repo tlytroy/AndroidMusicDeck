@@ -667,6 +667,9 @@ pub fn run() {
             // 状态轮询线程（在自己的线程里，不碰 UI 线程）
             let handle = app.handle().clone();
             let poll_ms = cfg.poll_ms;
+            // 桥接：只在曲目变化时跑一次，避免每轮 poll 都起进程
+            let mut last_bridge_key = String::new();
+            let bridge_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let discover = cfg.discover;
             let auto_answer = cfg.auto_answer && cfg.call_enabled;
             let answer_delay = cfg.answer_delay as i64;
@@ -792,6 +795,49 @@ pub fn run() {
                             *state.last.lock().unwrap() = Some(snap.clone());
                             if let Err(e) = handle.emit("snapshot", &snap) {
                                 eprintln!("[poll] emit failed: {e}");
+                            }
+                            // 可选桥接：dumpsys 给不了总时长和封面，这里补一次
+                            if snap.now.has_track() {
+                                let key = snap.now.key();
+                                if key != last_bridge_key {
+                                    last_bridge_key = key.clone();
+                                    if !bridge_busy.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                                        let h = handle.clone();
+                                        let st = state.clone();
+                                        let busy = bridge_busy.clone();
+                                        std::thread::spawn(move || {
+                                            let adb_b = { st.poll.lock().unwrap().clone() };
+                                            let dex = config::exe_dir().join("bridge").join("classes.dex");
+                                            let payload = if adb_b.bridge_push(&dex) {
+                                                match adb_b.bridge_query(true) {
+                                                    Some((json, art)) => {
+                                                        eprintln!(
+                                                            "[bridge] ok json={}B art={:?}",
+                                                            json.len(),
+                                                            art.as_ref().map(|b| b.len())
+                                                        );
+                                                        use base64::Engine;
+                                                        let art_url = art.map(|b| {
+                                                            format!(
+                                                                "data:image/png;base64,{}",
+                                                                base64::engine::general_purpose::STANDARD.encode(b)
+                                                            )
+                                                        });
+                                                        serde_json::json!({ "key": key, "json": json, "art": art_url })
+                                                    }
+                                                    None => serde_json::json!({ "key": key, "json": null, "art": null }),
+                                                }
+                                            } else {
+                                                eprintln!("[bridge] dex 推送失败：{}", dex.display());
+                                                serde_json::json!({ "key": key, "json": null, "art": null })
+                                            };
+                                            if let Err(e) = h.emit("extra", payload) {
+                                                eprintln!("[bridge] emit failed: {e}");
+                                            }
+                                            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+                                        });
+                                    }
+                                }
                             }
                         }
                         None => {

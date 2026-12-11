@@ -1,4 +1,4 @@
-AndroidMusicDeck v0.1.0  (Windows x64 便携版)
+AndroidMusicDeck v0.4.0  (Windows x64 便携版)
 ============================================
 
 在电脑上控制手机正在播放的音乐/音量，不需要在手机上装 App，
@@ -18,6 +18,7 @@ androidmusicdeck.exe   主程序
 WebView2Loader.dll     WebView2 加载器，必须和 exe 放在一起
 adb\adb.exe            ADB 本体（随包附带，不依赖系统环境）
 config.ini             首次运行自动生成，改地址/轮询间隔/置顶都在这
+bridge\classes.dex     读「总时长 + 专辑封面」的桥接程序（可选，随包带）
 config.ini.example     配置示例
 
 常见问题
@@ -26,3 +27,6 @@ config.ini.example     配置示例
   先手动跑一次 adb\adb.exe devices 看能不能列出设备
 * 音量拉不动：部分机型把媒体音量交给 App 自己处理，ADB 改不了
 * 托盘图标：关闭窗口 = 收进托盘，托盘菜单里可以退出
+* 没有封面 / 没有进度条：`bridge\classes.dex` 没在 exe 同级目录，或手机侧被策略拦了。
+  把 bridge 目录放回 exe 旁边重启即可；删掉它也能正常用，只是退回占位图标
+* 进度条能不能拖：不能，ADB 没有 seek 命令（可拖动的是音量条）

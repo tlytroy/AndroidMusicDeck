@@ -1,8 +1,9 @@
 import { memo, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { DeviceStatus, Snapshot } from "../types";
+import type { DeviceStatus, ExtraInfo, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
 import VolumeControl from "./VolumeControl";
+import AlbumArt from "./AlbumArt";
 import { t } from "../i18n";
 
 interface Props {
@@ -16,6 +17,8 @@ interface Props {
   onVolume: (v: number) => void;
   /** 设置里开了「显示接听/拒接」才会弹来电面板 */
   callEnabled: boolean;
+  /** 桥接补回来的总时长 + 封面（按曲目 key 对齐，可能为 null） */
+  extra: ExtraInfo | null;
 }
 
 const fmt = (ms: number) => {
@@ -26,8 +29,20 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnabled }: Props) {
+function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnabled, extra }: Props) {
   const { now } = snap;
+
+  // 桥接程序的曲目 key（和 Rust 侧一致），对上了才用它的时长和封面
+  const trackKey = `${now.package}\u0001${now.title}\u0001${now.artist}`;
+  const matched = extra && extra.key === trackKey ? extra : null;
+  const cover = matched?.art ?? null;
+  const duration = matched?.duration ?? 0;
+  // 只有真的在播时才用 uptime 往前推；暂停/停止就停在它上报的位置
+  const lived =
+    now.position_ms +
+    (now.playing ? Math.max(0, snap.uptime_ms - now.updated_ms) * (now.speed || 1) : 0);
+  const position = duration > 0 ? Math.min(duration, Math.max(0, lived)) : 0;
+  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   const hasTrack = Boolean(now.title);
 
   const codecLabel = codecLine(device);
@@ -43,8 +58,11 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
   if (now.app) bits.push(now.app);
   const where = routeName(device);
   if (where && where !== "—") bits.push(where);
-  const pos = fmt(now.position_ms);
-  if (pos) bits.push(pos);
+  if (duration > 0) bits.push(`${fmt(position)} / ${fmt(duration)}`);
+  else {
+    const pos = fmt(now.position_ms);
+    if (pos) bits.push(pos);
+  }
 
   const ringing = callEnabled && (snap.call?.state ?? 0) === 1;
   const [shake, setShake] = useState(false);
@@ -67,6 +85,13 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
         className={`card ${ringing ? "is-ringing" : ""} ${ringing && shake ? "is-shake" : ""}`}
         data-tauri-drag-region
       >
+        {/* 整张卡片铺一块模糊封面，再盖一层自上而下的黑色渐变，保证文字压得住 */}
+        {cover && (
+          <div className="backdrop" aria-hidden>
+            <img src={cover} alt="" draggable={false} />
+            <span className="backdrop-veil" />
+          </div>
+        )}
         {callEnabled && (snap.call?.state ?? 0) > 0 && (
           <div className={`call ${snap.call.state === 1 ? "is-ringing" : "is-busy"}`}>
             <div className="call-info">
@@ -108,6 +133,7 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
           </div>
         )}
         <div className="row" data-tauri-drag-region>
+          {cover && <AlbumArt src={cover} playing={now.playing} />}
           <div className="text" data-tauri-drag-region>
             <div className="title" data-tauri-drag-region>{title}</div>
             <div className="artist" data-tauri-drag-region>{artist}</div>
@@ -211,6 +237,13 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
 
           <VolumeControl value={snap.volume} max={snap.volume_max} onChange={onVolume} />
         </div>
+
+        {/* 进度：总时长来自桥接程序，位置用 dumpsys 的 position + uptime 推算 */}
+        {duration > 0 && (
+          <div className="progress" aria-hidden>
+            <i style={{ width: `${pct}%` }} />
+          </div>
+        )}
 
         {/* 缩到屏幕外时，露出来的那条边画一根把手，让用户知道这里能拉回来 */}
         {dock.collapsed && dock.edge && (

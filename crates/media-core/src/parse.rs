@@ -161,9 +161,11 @@ fn parse_block(block: &[&str]) -> Option<NowPlaying> {
     let mut np = NowPlaying::default();
     let mut found = false;
     for line in block {
-        if let Some(p) = line.find("package=") {
-            np.package = line[p + 8..].trim().to_string();
-            found = true;
+        if np.package.is_empty() {
+            if let Some(p) = line.find("package=") {
+                np.package = line[p + 8..].trim().to_string();
+                found = true;
+            }
         }
         if let Some(s) = line.find("state=PlaybackState {state=") {
             let rest = &line[s + "state=PlaybackState {state=".len()..];
@@ -212,6 +214,21 @@ fn parse_block(block: &[&str]) -> Option<NowPlaying> {
     }
 }
 
+/// 会话块头长这样（类型不止 MediaSession）：
+/// `MediaSession com.x/MediaSession/90 (userId=0)`、`Audio com.x/Audio/88 (userId=0)`、
+/// `MediaSessionManager com.x/MediaSessionManager/89 (userId=0)`
+fn is_session_header(line: &str) -> bool {
+    const TYPES: [&str; 6] = [
+        "MediaSession ",
+        "MediaSessionManager ",
+        "MediaSessionService ",
+        "Audio ",
+        "MediaController ",
+        "MediaController2 ",
+    ];
+    line.contains("(userId=") && TYPES.iter().any(|t| line.starts_with(t))
+}
+
 /// 解析 `dumpsys media_session`。返回 (当前曲目, 会话总数)。
 pub fn parse_media(text: &str) -> (NowPlaying, usize) {
     let text = text.replace('\r', "");
@@ -223,7 +240,7 @@ pub fn parse_media(text: &str) -> (NowPlaying, usize) {
     for line in lines.iter() {
         let trimmed = line.trim_start();
         let indented = trimmed.len() < line.len();
-        if indented && trimmed.starts_with("MediaSession ") {
+        if indented && is_session_header(trimmed) {
             if !cur.is_empty() {
                 blocks.push(std::mem::take(&mut cur));
             }
@@ -248,12 +265,27 @@ pub fn parse_media(text: &str) -> (NowPlaying, usize) {
     let mut parsed: Vec<NowPlaying> = blocks.iter().filter_map(|b| parse_block(b)).collect();
     let total = parsed.len();
 
+    // 先按"媒体按键会话"选，但它得真的有曲目（有的 App 只占着按钮却没 metadata）
     if let Some(ref pkg) = hint {
-        if let Some(pos) = parsed.iter().position(|n| &n.package == pkg) {
+        if let Some(pos) = parsed
+            .iter()
+            .position(|n| &n.package == pkg && n.has_track())
+        {
             let mut np = parsed.remove(pos);
             np.app = app_label(&np.package);
             return (np, total);
         }
+    }
+    // 退一步：正在播且有曲目 > 有曲目 > 已知播放器
+    if let Some(pos) = parsed.iter().position(|n| n.has_track() && n.playing) {
+        let mut np = parsed.remove(pos);
+        np.app = app_label(&np.package);
+        return (np, total);
+    }
+    if let Some(pos) = parsed.iter().position(|n| n.has_track()) {
+        let mut np = parsed.remove(pos);
+        np.app = app_label(&np.package);
+        return (np, total);
     }
     if let Some(pos) = parsed.iter().position(|n| is_player(&n.package)) {
         let mut np = parsed.remove(pos);

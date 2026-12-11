@@ -19,6 +19,11 @@ cp "$ADB_DIR/adb.exe" "$ADB_DIR/AdbWinApi.dll" "$ADB_DIR/AdbWinUsbApi.dll" "$OUT
 cp config.ini.example dist-readme.txt "$OUT/"
 mv "$OUT/dist-readme.txt" "$OUT/使用说明.txt"
 
+# 桥接程序（可选但默认带上）：读 MediaMetadata 拿总时长和封面
+mkdir -p "$OUT/bridge"
+cp bridge/out/classes.dex "$OUT/bridge/"
+cp bridge/Bridge.java "$OUT/bridge/"
+
 echo "==> 压缩"
 rm -f "dist/AndroidMusicDeck-v${VER}-win64.zip"
 python - "$OUT" "dist/AndroidMusicDeck-v${VER}-win64.zip" <<'PY'

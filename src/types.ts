@@ -12,6 +12,19 @@ export interface NowPlaying {
   speed: number;
 }
 
+/** 桥接程序补回来的信息：总时长 + 封面（按曲目 key 对齐） */
+export interface Extra {
+  key: string;
+  json: string | null;
+  art: string | null;
+}
+
+export interface ExtraInfo {
+  key: string;
+  duration: number;
+  art: string | null;
+}
+
 export interface Snapshot {
   now: NowPlaying;
   volume: number;

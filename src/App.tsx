@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { ExtraInfo } from "./types";
 import { listen } from "@tauri-apps/api/event";
 import Player from "./components/Player";
 import Settings from "./components/Settings";
@@ -27,6 +28,7 @@ export default function App() {
     collapsed: false,
   });
   const [hint] = useState("");
+  const [extra, setExtra] = useState<ExtraInfo | null>(null);
   const [device, setDevice] = useState<DeviceStatus>(EMPTY_DEVICE);
   // 拖音量时，别让 500ms 一次的轮询把滑块拽回去
   const volGuard = useRef(0);
@@ -53,6 +55,18 @@ export default function App() {
     const off = listen("offline", () => setOnline(false));
     // 电量/路由/Wi-Fi：scheduler 每秒最多发一次，且只在字段变化时发
     const offDev = listen<DeviceStatus>("device", (e) => setDevice(e.payload));
+    const offExtra = listen<{ key: string; json: string | null; art: string | null }>("extra", (e) => {
+      const { key, json, art } = e.payload;
+      if (json) {
+        try {
+          const m = JSON.parse(json) as { duration?: number };
+          setExtra({ key, duration: m.duration ?? 0, art: art ?? null });
+        } catch {
+          setExtra({ key, duration: 0, art: art ?? null });
+        }
+      }
+    });
+
     const offDock = listen<{ edge: string | null; collapsed: boolean }>("dock", (e) => {
       setDock(e.payload);
     });
@@ -64,6 +78,7 @@ export default function App() {
       off.then((un) => un());
       offDev.then((un) => un());
       offDock.then((un) => un());
+      offExtra.then((un) => un());
     };
   }, []);
 
@@ -157,6 +172,7 @@ export default function App() {
       onAction={send}
       onVolume={setVolume}
       callEnabled={Boolean(cfg?.call_enabled)}
+      extra={extra}
     />
     </div>
   );

@@ -1,0 +1,230 @@
+package com.deck;
+
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.List;
+
+/**
+ * AndroidMusicDeck · ADB 桥接探针
+ *
+ * 为什么需要它：dumpsys 只打印 MediaMetadata 的 description 字段，
+ * 拿不到总时长和封面。这里在 shell UID（uid=2000）下用 app_process
+ * 直接读 MediaSession，回答两件事：
+ *   1. METADATA_KEY_DURATION —— 做真进度条
+ *   2. ALBUM_ART —— 显示真封面
+ *
+ * 不依赖 android.jar（全部反射），手机侧不装任何 APK。
+ * dex 推到 /data/local/tmp，跑完删除。
+ *
+ * 用法：
+ *   CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge
+ *   ... com.deck.Bridge --json
+ *   ... com.deck.Bridge --json --art /data/local/tmp/deckart.png
+ */
+public class Bridge {
+
+    static final String TAG = "[bridge]";
+
+    static final String K_TITLE = "android.media.metadata.TITLE";
+    static final String K_ARTIST = "android.media.metadata.ARTIST";
+    static final String K_ALBUM = "android.media.metadata.ALBUM";
+    static final String K_DURATION = "android.media.metadata.DURATION";
+    static final String K_ART = "android.media.metadata.ALBUM_ART";
+    static final String K_ART_URI = "android.media.metadata.ALBUM_ART_URI";
+
+    static boolean json = false;
+    static String artPath = null;
+
+    public static void main(String[] args) {
+        for (int i = 0; i < args.length; i++) {
+            if ("--json".equals(args[i])) json = true;
+            else if ("--art".equals(args[i]) && i + 1 < args.length) artPath = args[++i];
+        }
+        try {
+            run();
+        } catch (Throwable t) {
+            if (json) System.out.println("{\"error\":\"" + esc(String.valueOf(root(t))) + "\"}");
+            else { System.out.println(TAG + " FATAL " + t); t.printStackTrace(System.out); }
+        }
+    }
+
+    static void run() {
+        Object mgr = sessionManager();
+        if (mgr == null) { fail("no ISessionManager"); return; }
+        Method getSessions = find(mgr.getClass(), "getSessions");
+        if (getSessions == null) { fail("no getSessions"); return; }
+
+        Class<?>[] pt = getSessions.getParameterTypes();
+        Object[] argv = new Object[pt.length];
+        for (int k = 0; k < pt.length; k++) argv[k] = (pt[k] == int.class) ? Integer.valueOf(0) : null;
+
+        List<?> sessions;
+        try {
+            sessions = (List<?>) getSessions.invoke(mgr, argv);
+        } catch (Throwable t) { fail("getSessions: " + root(t)); return; }
+        if (sessions == null) { fail("sessions=null"); return; }
+
+        if (!json) System.out.println(TAG + " uid=" + uid() + " api=" + api() + " sessions=" + sessions.size());
+
+        boolean any = false;
+        for (Object token : sessions) {
+            Object ctrl = call(token, "getBinder", new Class<?>[]{});
+            if (ctrl == null) continue;
+            String pkg = (String) call(ctrl, "getPackageName", new Class<?>[]{});
+            Object md = call(ctrl, "getMetadata", new Class<?>[]{});
+            if (md == null) continue;
+
+            String title = (String) call(md, "getString", new Class<?>[]{String.class}, K_TITLE);
+            String artist = (String) call(md, "getString", new Class<?>[]{String.class}, K_ARTIST);
+            String album = (String) call(md, "getString", new Class<?>[]{String.class}, K_ALBUM);
+            Object durO = call(md, "getLong", new Class<?>[]{String.class}, K_DURATION);
+            long dur = (durO instanceof Long) ? (Long) durO : 0L;
+
+            Object st = call(ctrl, "getPlaybackState", new Class<?>[]{});
+            int state = -1;
+            long pos = -1;
+            if (st != null) {
+                Object s = call(st, "getState", new Class<?>[]{});
+                Object p = call(st, "getPosition", new Class<?>[]{});
+                if (s instanceof Integer) state = (Integer) s;
+                if (p instanceof Long) pos = (Long) p;
+            }
+
+            Object art = call(md, "getBitmap", new Class<?>[]{String.class}, K_ART);
+            int aw = 0, ah = 0;
+            String artFile = null;
+            if (art != null) {
+                Object w = call(art, "getWidth", new Class<?>[]{});
+                Object h = call(art, "getHeight", new Class<?>[]{});
+                if (w instanceof Integer) aw = (Integer) w;
+                if (h instanceof Integer) ah = (Integer) h;
+                if (artPath != null) artFile = savePng(art, artPath);
+            }
+
+            if (json) {
+                System.out.println("{\"pkg\":\"" + esc(pkg) + "\",\"title\":\"" + esc(title)
+                        + "\",\"artist\":\"" + esc(artist) + "\",\"album\":\"" + esc(album)
+                        + "\",\"duration\":" + dur + ",\"position\":" + pos
+                        + ",\"state\":" + state + ",\"artW\":" + aw + ",\"artH\":" + ah
+                        + ",\"artFile\":" + (artFile == null ? "null" : "\"" + esc(artFile) + "\"")
+                        + "}");
+            } else {
+                System.out.println(TAG + " pkg=" + pkg + " state=" + state + " pos=" + pos);
+                System.out.println(TAG + " title=" + title + " / " + artist + " / " + album);
+                System.out.println(TAG + " duration=" + dur + " art=" + aw + "x" + ah + " file=" + artFile);
+                Object keys = call(md, "keySet", new Class<?>[]{});
+                System.out.println(TAG + " keys=" + keys);
+                System.out.println(TAG + " artUri=" + call(md, "getString", new Class<?>[]{String.class}, K_ART_URI));
+            }
+            any = true;
+        }
+        if (!any) fail("no session with metadata");
+    }
+
+    static void fail(String why) {
+        if (json) System.out.println("{\"error\":\"" + esc(why) + "\"}");
+        else System.out.println(TAG + " " + why);
+    }
+
+    /** 把 MediaMetadata 里的 Bitmap 存成 PNG（反射调 compress） */
+    static String savePng(Object bitmap, String path) {
+        try {
+            Class<?> fmt = Class.forName("android.graphics.Bitmap$CompressFormat");
+            Object png = fmt.getMethod("valueOf", String.class).invoke(null, "PNG");
+            OutputStream os = new java.io.FileOutputStream(path);
+            Method compress = bitmap.getClass().getMethod("compress", fmt, int.class, OutputStream.class);
+            compress.setAccessible(true);
+            Object ok = compress.invoke(bitmap, png, Integer.valueOf(100), os);
+            os.close();
+            return Boolean.TRUE.equals(ok) ? path : null;
+        } catch (Throwable t) {
+            if (!json) System.out.println(TAG + " savePng failed: " + root(t));
+            return null;
+        }
+    }
+
+    // ---------- 反射工具 ----------
+
+    static Object sessionManager() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            Object binder = sm.getMethod("getService", String.class).invoke(null, "media_session");
+            if (binder == null) return null;
+            Class<?> stub = Class.forName("android.media.session.ISessionManager$Stub");
+            return stub.getMethod("asInterface", Class.forName("android.os.IBinder")).invoke(null, binder);
+        } catch (Throwable t) {
+            if (!json) System.out.println(TAG + " sessionManager failed: " + root(t));
+            return null;
+        }
+    }
+
+    static Method find(Class<?> c, String name) {
+        for (Method m : c.getMethods()) if (m.getName().equals(name)) return m;
+        return null;
+    }
+
+    static Object call(Object target, String name, Class<?>[] sig, Object... args) {
+        try {
+            Method m = target.getClass().getMethod(name, sig);
+            m.setAccessible(true);
+            return m.invoke(target, args);
+        } catch (NoSuchMethodException e) {
+            for (Method m : target.getClass().getMethods()) {
+                if (m.getName().equals(name) && m.getParameterTypes().length == sig.length) {
+                    try { m.setAccessible(true); return m.invoke(target, args); } catch (Throwable ignore) { }
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static Throwable root(Throwable t) {
+        while (t.getCause() != null) t = t.getCause();
+        return t;
+    }
+
+    static String esc(String s) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': b.append("\\\""); break;
+                case '\\': b.append("\\\\"); break;
+                case '\n': b.append("\\n"); break;
+                case '\r': b.append("\\r"); break;
+                case '\t': b.append("\\t"); break;
+                default:
+                    if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
+                    else b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    static int uid() {
+        try {
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader("/proc/self/status"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                if (line.startsWith("Uid:")) {
+                    String[] parts = line.trim().split("\\s+");
+                    if (parts.length > 1) { r.close(); return Integer.parseInt(parts[1]); }
+                }
+            }
+            r.close();
+        } catch (Throwable ignore) { }
+        return -1;
+    }
+
+    static String api() {
+        try {
+            Field f = Class.forName("android.os.Build$VERSION").getField("SDK_INT");
+            return String.valueOf(f.get(null));
+        } catch (Throwable t) { return "?"; }
+    }
+}

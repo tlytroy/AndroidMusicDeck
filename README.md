@@ -21,6 +21,7 @@
 
 ## 它是什么
 
+
 - **零手机端安装**：只跑 `adb shell`，读 `dumpsys media_session`，写 `cmd media_session dispatch`
 - **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控
 - **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，不需要 Python / Node 运行时
@@ -31,15 +32,13 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 
 ---
 
-## 有件事先说清楚：没有进度条，也没有专辑封面
+## 进度条和封面：绕了一圈，最后还是拿到了
 
-不是没做，是**纯 ADB 拿不到数据**。三条都试穿了：位置拿得到但时长拿不到、封面只在 App 进程里、通知里的 bitmap shell 读不出来。
+一开始的结论是"纯 ADB 拿不到"，后来发现是**取数姿势**的问题：`dumpsys` 确实没有，但系统自己拿得到（锁屏上的媒体控件能显示 `03:10 / 04:15` 和封面就是证据）。
 
-完整证据链和还没试通的路子写在 [进度条和封面，为什么做不出来](#进度条和封面为什么做不出来)，想看"到底还能不能救"直接跳过去；想帮忙验一条新路子，看 [需要你帮忙](#需要你帮忙adb-还能挖出什么)。
+现在走通了：一个 8.5 KB 的桥接程序（`bridge/Bridge.java`）由 `app_process` 在手机 shell UID 下跑一次，直接读 `MediaMetadata` 的 `DURATION` 和 `ALBUM_ART`。**手机不装 App、不用 root、不开通知读取权限**，dex 是一次性文件。
 
-界面上目前是占位图标 + 播放呼吸光，不再搞"外部图源猜封面"那套（猜错了比空着更难看）。
-
----
+细节和三个兼容性坑写在 [进度条和封面：试过什么，最后怎么拿到的](#进度条和封面试过什么最后怎么拿到的)；桥接起不来时会自动退回占位图标，不影响播放控制。
 
 ## ADB 到底能干什么
 
@@ -51,8 +50,8 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 | 上一首 / 暂停 / 下一首 | ✅ | `cmd media_session dispatch next / play-pause / previous` |
 | 读媒体音量 | ✅ | `cmd media_session volume --stream 3 --get` |
 | 写媒体音量 | ⚠️ 要绕 | `--set N` 会**假成功**（见坑 4），实际得按 `input keyevent 24/25` |
-| 拖动进度条 seek | ❌ | `cmd media_session` 只有 `dispatch / volume / list-sessions / monitor`，没有 seek；`MediaController.seekTo` 是 binder，shell 没权限 |
-| 播放位置 / 时长 | ⚠️ 位置勉强、时长没有 | `PlaybackState` 没 duration 字段；position 网易云常报 0。详见[下节](#进度条和封面为什么做不出来) |
+| 拖动进度条 seek | ❌ | `cmd media_session` 只有 `dispatch / volume / list-sessions / monitor`，没有 seek；`seekTo` 是 binder 调用，shell 侧没有对应命令 |
+| 播放位置 / 时长 | ✅ | 位置来自 `PlaybackState`，时长由桥接程序读 `MEDIA_METADATA_KEY_DURATION`（`dumpsys` 里没有） |
 | 选择播放设备（扬声器/耳机） | ❌ | 需要 `MODIFY_AUDIO_ROUTING`（signature 级）或由播放 App 自己 `AudioTrack.setPreferredDevice`；`cmd audio` / `cmd media_audio` 在 HyperOS 上根本不存在 |
 | 连/断某台蓝牙耳机 | ❌ | `cmd bluetooth_manager` 只有 `enable / disable / enableBle / disableBle / factoryReset / wait-for-state`，没有按设备 connect |
 | 蓝牙编码 / 采样率 / 位深 | ✅ | `dumpsys bluetooth_manager` 里 `Active:` 那台设备的 `mCodecConfig` |
@@ -87,55 +86,58 @@ KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个�
 
 ---
 
-## 进度条和封面，为什么做不出来
+## 进度条和封面：试过什么，最后怎么拿到的
 
-这两件事最容易被人问，也最容易被误以为是"没做"，其实是**纯 ADB 拿不到数据**。这一节把试过的东西都写清楚，省得后面每个提 issue 的人再试一遍。
+### 走不通的（别重复踩）
 
-### 进度条：卡在没有"时长"
-
-要画进度条，需要两个数：**当前位置** 和 **总时长**。
-
-- **当前位置**：勉强有。`dumpsys media_session` 里 `PlaybackState` 有 `position=` 和 `updated=`（开机毫秒），加上 `/proc/uptime` 能做 `pos + (uptime - updated) * speed` 的换算。实测网易云会给值，但**经常是 0 或不刷新**（暂停、切歌瞬间尤其明显）。
-- **总时长**：**没有**。`PlaybackState` 结构体里根本没有 duration 字段；`dumpsys` 也不打 `MediaMetadata` 的 `METADATA_KEY_DURATION`（只打 description/artist/album 那几项）。
-
-试过但拿不到时长的路子：
-
-| 尝试 | 结果 |
+| 试的路子 | 结果 |
 |---|---|
-| `dumpsys media_session` 全文找 duration / `METADATA_KEY_DURATION` | 没有任何输出 |
-| `cmd media_session list-sessions` / `monitor` | 只有会话名、包名、状态，没有元数据全量 |
-| `dumpsys media.audio_flinger` / `media.audio_policy` | 只有音频流参数，不含曲目信息 |
-| `dumpsys notification --noredact` | 通知里有进度条（`android.progress`），但那是通知模板的快照，**播放器不一定同步**，而且 shell 读不到 bitmap 之外的 extras 全量 |
-| 请求 MediaSession 的 `MediaMetadata` | shell **有** `MEDIA_CONTENT_CONTROL`（`cmd media_session` 就是它的壳），但没有命令行入口打印全量 metadata；要自编 dex 走 `app_process` |
+| `dumpsys media_session` 的 `metadata:` | 只有 `description=歌名, 歌手, 专辑`，没有 duration，没有 bitmap |
+| 同上 `PlaybackState` | 有 `position / speed / actions`，**没有 duration** |
+| `dumpsys notification --noredact` | extras 只有 `android.title / android.text`，`progress=0 / progressMax=0`，`reduced.images=true` |
+| 外部接口猜封面（网易云搜索 / iTunes） | 能对上大部分，但会猜错、要联网；作者明确不做 |
+| 截锁屏裁封面 | 能裁（156×156），但依赖亮屏和锁屏布局，太脆 |
 
-所以现在的做法是：**不画进度条**。宁可没有，也不做一个"走到一半乱跳"的假进度条。
+关键线索是**锁屏上的媒体控件能显示进度和封面**——系统拿到了，只是 `dumpsys` 不往外打。
 
-### 0 安装探测（2026-12-11 复核 · Xiaomi 15 / HyperOS / Android 16）
+### 走通的那条：app_process + Binder
 
-上面那张表是"命令行看不到"，下面这张是"到底卡在哪"。全部在不装 JDK、不编 dex、不装 APK 的前提下跑出来的：
+`MediaSessionManager.getActiveSessions()` → `MediaController.getMetadata()` → `MediaMetadata` 里的 `METADATA_KEY_DURATION` / `METADATA_KEY_ALBUM_ART`。
 
-| 判据 | 命令 | 实测结果 | 结论 |
-|---|---|---|---|
-| `app_process` 能不能用 | `ls /system/bin/app_process*` | `app_process64` 在，shell(uid=2000) 可执行 | 机制在；**自编代码要 dex**，本机没有 JDK/d8，卡在编译链 |
-| 通知里有没有时长 | `dumpsys notification --noredact` | 网易云媒体通知 extras 只有 `title / text / template=MediaStyle / progress=0 / progressMax=0` | 通知**不带**进度，这条路可以彻底放弃 |
-| 系统 UI 的时长和封面哪来的 | 锁屏媒体卡 | 显示 `03:10 / 04:15` + 封面 | 能被 SystemUI 渲染出来，就说明数据在 `MediaMetadata` 的 `METADATA_KEY_DURATION` / `ALBUM_ART` 里 |
-| shell 有没有读会话的权限 | `cmd media_session list-sessions` / `monitor` | 正常返回会话与状态 | shell **已持有** `MEDIA_CONTENT_CONTROL`；缺的不是权限，是"能跑 Java 去读 MediaMetadata" |
-| 耳机电量 | `dumpsys bluetooth_manager` | 能看到 `HeadsetDeviceState[... batteryCharge=3]`（HFP 上报，0–9 档）；但当前 ROSE EarFeel i7 的 `Profile: BatteryService` 段为空、`Active: NULL` | **看协议**：走 HFP 上报的耳机能读，走 LE Audio / 私有协议的读不到 |
+普通桌面 App 需要 `MEDIA_CONTENT_CONTROL`（signature 级）才拿得到；但 **adb shell 起 `app_process` 时 uid=2000，这个权限是平台直接授的**，hidden API 限制用反射绕。
 
-**结论修正：进度条和封面是"编译链门槛"，不是"权限门槛"。** 只要能在手机上跑一段自编 Java（dex 推到 `/data/local/tmp`，跑完删掉，依然不装 App），`MediaSessionManager.getActiveSessions()` 返回的 `MediaMetadata` 里大概率就有 `DURATION` 和 `ALBUM_ART`。这条至今没验通，唯一原因是本机没有 `javac`/`d8`。
+三个兼容性坑（都写在 `bridge/Bridge.java` 里）：
 
-### 封面：原件只在 App 进程里
+1. `ISessionManager$Stub$Proxy.getSessions` 在 Android 16 上是 **3 个参数** `(ComponentName, int userId, String packageName)`，不是老版本那 1 个
+2. 返回的是 `List<MediaSession$Token>`；`token.getBinder()` 直接给 `ISessionController$Stub$Proxy`，再套 `asInterface()` 会抛 `IllegalArgumentException`
+3. `getPlaybackState().getSpeed()` 返回 null，别直接拆箱
 
-- `MediaMetadata` 里 `METADATA_KEY_ALBUM_ART` / `ALBUM_ART_URI` 都不在 `dumpsys` 输出里；
-- 通知的大图标（`largeIcon`）确实是封面，但 shell 不在 notification listener 白名单，`dumpsys notification` 只给尺寸不给像素；
-- `content://media/external/audio/albumart/...` 只对**本地音乐**有效，流媒体（网易云/QQ 音乐）没有这张表；
-- 截图锁屏媒体卡片能抠出 160×160 的封面（`screencap` + 裁切），但要求屏幕亮着、锁屏/通知栏当时正好在显示——不可靠，也难看。
+实测（Xiaomi 15 / HyperOS / Android 16）：
 
-结论：不接第三方封面 API 的前提下，ADB 拿不到封面。这也是本项目的取舍——**不联网查封面、不上传歌名**，所以界面上是占位图标 + 播放呼吸光。
+```
+[bridge] uid=2000 api=37 sessions=2
+keys=[ALBUM_ART, ARTIST, DISPLAY_TITLE, DURATION, MEDIA_ID, ALBUM, TITLE, ...]
+DURATION=232893  ALBUM_ART=bitmap 363x363
+```
 
----
+构建（需要 JDK，仅作者侧一次性成本，用户拿到的是现成 dex）：
+
+```bash
+javac -nowarn -encoding UTF-8 --release 8 -d .tmp/classes bridge/Bridge.java
+java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --output bridge/out .tmp/classes/com/deck/Bridge.class
+```
+
+### 集成方式
+
+主状态继续走 `dumpsys`（便宜、`poll_ms` 一次），只在**曲目变化时**跑一次桥接补 duration 和封面：
+
+- 后端：`adb.rs` 的 `bridge_push` / `bridge_query` + 轮询线程 `last_bridge_key` 去重 + `extra` 事件
+- 前端：`Player.tsx` 按 key 对齐后画封面和进度条；位置 = `position_ms + (uptime_ms - updated_ms) × speed`，暂停时冻结
+- 桥接失败（dex 没带、权限被拦）→ 自动退回占位图，不影响主流程
 
 ## 需要你帮忙：ADB 还能挖出什么？
+
+> 2026-12-11 更新：下面第 1、3 条已验通（见上节），剩下的是耳机电量、seek、按设备切换输出。
 
 这个项目的天花板就是 `adb shell` 能看见什么。下面这些是我试过但没打通的，**如果你有新思路，欢迎开 issue 带命令和输出**：
 
@@ -238,7 +240,14 @@ cargo build --release --target x86_64-pc-windows-gnu -p androidmusicdeck
 bash tools/package.sh                      # 组装 dist/AndroidMusicDeck-v*-win64.zip
 ```
 
-`tools/package.sh` 会把 exe、`WebView2Loader.dll`、`adb/` 三件套、配置样例和使用说明一起打成一个 zip。
+`tools/package.sh` 会把 exe、`WebView2Loader.dll`、`adb/` 三件套、`bridge/classes.dex`（读时长和封面的桥接程序）、配置样例和使用说明一起打成一个 zip。
+
+改桥接程序才需要 JDK；不改的话仓库里已经有编译好的 `bridge/out/classes.dex`，直接打包即可：
+
+```bash
+javac -nowarn -encoding UTF-8 --release 8 -d .tmp/classes bridge/Bridge.java
+java -cp .tmp/toolchain/r8.jar com.android.tools.r8.D8 --min-api 26 --output bridge/out .tmp/classes/com/deck/Bridge.class
+```
 
 > ⚠️ Windows 上 `WebView2Loader.dll` 必须和 exe 放一起，否则启动直接报找不到 DLL。
 
