@@ -142,7 +142,9 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
               {bits.join(" · ")}
             </div>
           </div>
-          <div className="corner">
+                  </div>
+
+<div className="corner">
             {device.battery.level != null && (
               <span
                 className="bat"
@@ -192,7 +194,6 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
               </svg>
             </button>
           </div>
-        </div>
 
         {/* 进度行：左边细条，右边时间（总时长来自桥接程序） */}
         <div className="progress-row">
