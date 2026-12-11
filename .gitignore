@@ -6,3 +6,8 @@ dist/
 screenshots/tmp*
 screenshots/tauri-widget.png
 .tmp/
+
+# 只保留发布用的三张图，其余调试截图不入库
+screenshots/*
+!screenshots/screenshot-*.png
+!screenshots/hero.png

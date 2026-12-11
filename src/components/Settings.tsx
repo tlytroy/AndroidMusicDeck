@@ -20,6 +20,11 @@ export default function Settings({ cfg, device, onBack }: Props) {
   const [autohide, setAutohide] = useState(cfg.autohide);
   const [autostart, setAutostart] = useState(cfg.autostart);
   const [lang, setLang] = useState(cfg.lang || "auto");
+  // 主题色：cover = 跟封面主色；#rrggbb = 自定义
+  const customAccent =
+    cfg.accent && /^#[0-9a-fA-F]{6}$/.test(cfg.accent) ? cfg.accent : null;
+  const [accentMode, setAccentMode] = useState(customAccent ? "custom" : "cover");
+  const [accentColor, setAccentColor] = useState(customAccent ?? "#ff375f");
   const [callOn, setCallOn] = useState(Boolean(cfg.call_enabled));
   const [autoAns, setAutoAns] = useState(Boolean(cfg.auto_answer));
   const [delay, setDelay] = useState<number>(cfg.answer_delay ?? 3);
@@ -72,6 +77,7 @@ export default function Settings({ cfg, device, onBack }: Props) {
         autohide,
         autostart,
         lang,
+        accent: accentMode === "custom" ? accentColor : "cover",
         callEnabled: callOn,
         autoAnswer: autoAns,
         answerDelay: Number(delay) || 0,
@@ -168,6 +174,29 @@ export default function Settings({ cfg, device, onBack }: Props) {
             <option value="zh">中文</option>
             <option value="en">English</option>
           </select>
+        </div>
+
+        <div className="s-row">
+          <span className="s-label">{t("set.accent")}</span>
+          <div className="s-accent">
+            <select
+              className="s-select"
+              value={accentMode}
+              onChange={(e) => setAccentMode(e.target.value)}
+            >
+              <option value="cover">{t("set.accent.cover")}</option>
+              <option value="custom">{t("set.accent.custom")}</option>
+            </select>
+            {accentMode === "custom" && (
+              <input
+                className="s-color"
+                type="color"
+                value={accentColor}
+                onChange={(e) => setAccentColor(e.target.value)}
+                aria-label={t("set.accent.custom")}
+              />
+            )}
+          </div>
         </div>
 
         {/* 来电：默认关，开了才在来电时弹出绿接听/红拒接 */}

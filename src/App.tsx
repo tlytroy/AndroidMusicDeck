@@ -173,6 +173,7 @@ export default function App() {
       onVolume={setVolume}
       callEnabled={Boolean(cfg?.call_enabled)}
       extra={extra}
+      accent={cfg?.accent ?? "cover"}
     />
     </div>
   );

@@ -161,17 +161,17 @@ body,
 
 .dot-playing {
   background: var(--accent);
-  box-shadow: 0 0 0 0 rgba(255, 55, 95, 0.6);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
   animation: breathe 2.4s ease-in-out infinite;
 }
 
 @keyframes breathe {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(255, 55, 95, 0.55);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(255, 55, 95, 0);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
   }
 }
 
@@ -219,7 +219,7 @@ body,
   height: 42px;
   background: var(--accent);
   color: #fff;
-  box-shadow: 0 4px 14px rgba(255, 55, 95, 0.42);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
 .btn-primary:hover {
@@ -508,9 +508,10 @@ body,
   gap: 2px;
 }
 .bat-bolt {
-  font-size: 10px;
-  font-style: normal;
-  color: var(--text-faint, #7b7888);
+  display: block;
+  flex: 0 0 auto;
+  color: var(--text-dim, #a9a6b4);
+  opacity: 0.9;
 }
 
 /* 音量条前面的空白：把电量和输出设备放这儿，别都挤在右上角 */
@@ -585,14 +586,14 @@ body,
 }
 .mark-on {
   color: var(--accent, #ff375f);
-  border-color: rgba(255, 55, 95, 0.28);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
   background: linear-gradient(160deg, #2a1b22, #1a1418);
 }
 .mark-halo {
   position: absolute;
   inset: 0;
   border-radius: 16px;
-  background: radial-gradient(circle at 50% 120%, rgba(255, 55, 95, 0.85), transparent 68%);
+  background: radial-gradient(circle at 50% 120%, color-mix(in srgb, var(--accent) 85%, transparent), transparent 68%);
   pointer-events: none;
   transition: opacity 0.4s ease;
 }
@@ -860,4 +861,22 @@ body,
 .corner,
 .progress-row {
   z-index: 2;
+}
+
+
+/* 主题色那一行：下拉 + 取色器 */
+.s-accent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.s-color {
+  width: 34px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
 }

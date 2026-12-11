@@ -98,6 +98,8 @@ export interface Cfg {
   autostart: boolean;
   /** auto / zh / en */
   lang: string;
+  /** 主题色：cover = 跟封面主色，否则 #rrggbb */
+  accent: string;
   call_enabled: boolean;
   auto_answer: boolean;
   answer_delay: number;

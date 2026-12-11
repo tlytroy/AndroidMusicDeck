@@ -49,6 +49,9 @@ const zh = {
   "set.autostart": "开机自启",
   "set.autostart.tip": "登录系统后自动运行，启动时只进托盘不弹窗",
   "set.lang": "语言",
+  "set.accent": "主题色",
+  "set.accent.cover": "跟随封面",
+  "set.accent.custom": "自定义",
   "set.lang.auto": "跟随系统",
   // 通话
   "call.incoming": "来电",
@@ -138,6 +141,9 @@ const en: Record<keyof typeof zh, string> = {
   "set.autostart": "Start with Windows",
   "set.autostart.tip": "Run on login, start hidden in the tray",
   "set.lang": "Language",
+  "set.accent": "Accent",
+  "set.accent.cover": "From cover",
+  "set.accent.custom": "Custom",
   "set.lang.auto": "System",
   // call
   "call.incoming": "Incoming",

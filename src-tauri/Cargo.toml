@@ -1,6 +1,6 @@
 [package]
 name = "androidmusicdeck"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 description = "Control the music playing on your Android phone from a tiny Windows widget"
 license = "MIT"

@@ -1,306 +1,208 @@
-# AndroidMusicDeck · 用 ADB 遥控手机音乐
+# AndroidMusicDeck
 
-> 手机负责播放，电脑负责显示和控制。Windows 桌面上一张 424×148 的小卡片，遥控 Android 手机里正在放的音乐。
->
-> **手机不装任何 App、不 Root、不给任何权限**，只用 Android 自带的无线调试（Wireless ADB）。
+在 Windows 上控手机里正在放的音乐 —— **手机不装 App、不给通知读取权限、不用 root**，全部走 ADB。
+
+![播放器](screenshots/screenshot-player.png)
 
 <p align="center">
-  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11-2b2b33">
-  <img alt="android" src="https://img.shields.io/badge/Android-9%2B%20(wireless%20ADB)-3ddc84">
-  <img alt="rust" src="https://img.shields.io/badge/Rust-Tauri%202-dea584">
-  <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+  <img src="screenshots/screenshot-call.png" width="49%" alt="来电面板">
+  <img src="screenshots/screenshot-settings.png" width="49%" alt="设置">
 </p>
-
-![播放卡片](screenshots/player.png)
-
-![设置页](screenshots/settings-zh.png)
-
-> 截图都是真机实拍：Xiaomi 15 / HyperOS + 网易云音乐，无线 ADB，没有一处演示数据。
 
 ---
 
 ## 它是什么
 
+一只常驻桌面的小卡片：显示手机正在播什么，能切歌、能调手机音量、能接电话、能看手机电量和当前输出设备（蓝牙编码 / Wi-Fi 信号）。
 
 - **零手机端安装**：只跑 `adb shell`，读 `dumpsys media_session`，写 `cmd media_session dispatch`
 - **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控
-- **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，不需要 Python / Node 运行时
-- **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根把手
+- **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，目标是"双击即用"，不需要 Python / Node 运行时
+- **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根带把手的边
 - **来电能在电脑上接**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断瞬间回到原样
+- **颜色跟着封面走**：播放键、进度条、音量条的强调色默认从封面取主色，也能在设置里写死
 
-KDE Connect 那类方案要在手机上装 App、给通知读取权限；这个不用，代价是功能边界更窄（见下）。
-
----
-
-## 进度条和封面：绕了一圈，最后还是拿到了
-
-一开始的结论是"纯 ADB 拿不到"，后来发现是**取数姿势**的问题：`dumpsys` 确实没有，但系统自己拿得到（锁屏上的媒体控件能显示 `03:10 / 04:15` 和封面就是证据）。
-
-现在走通了：一个 8.5 KB 的桥接程序（`bridge/Bridge.java`）由 `app_process` 在手机 shell UID 下跑一次，直接读 `MediaMetadata` 的 `DURATION` 和 `ALBUM_ART`。**手机不装 App、不用 root、不开通知读取权限**，dex 是一次性文件。
-
-细节和三个兼容性坑写在 [进度条和封面：试过什么，最后怎么拿到的](#进度条和封面试过什么最后怎么拿到的)；桥接起不来时会自动退回占位图标，不影响播放控制。
-
-## ADB 到底能干什么
-
-这张表是这个项目最有价值的部分——**每条都是在真机上验证过的结论**。
-
-| 想做的事 | 结论 | 依据 |
-|---|---|---|
-| 读歌名 / 歌手 / 专辑 / 播放状态 | ✅ | `dumpsys media_session` 的 `metadata:` 与 `state=PlaybackState {...}` |
-| 上一首 / 暂停 / 下一首 | ✅ | `cmd media_session dispatch next / play-pause / previous` |
-| 读媒体音量 | ✅ | `cmd media_session volume --stream 3 --get` |
-| 写媒体音量 | ⚠️ 要绕 | `--set N` 会**假成功**（见坑 4），实际得按 `input keyevent 24/25` |
-| 拖动进度条 seek | ❌ | `cmd media_session` 只有 `dispatch / volume / list-sessions / monitor`，没有 seek；`seekTo` 是 binder 调用，shell 侧没有对应命令 |
-| 播放位置 / 时长 | ✅ | 位置来自 `PlaybackState`，时长由桥接程序读 `MEDIA_METADATA_KEY_DURATION`（`dumpsys` 里没有） |
-| 选择播放设备（扬声器/耳机） | ❌ | 需要 `MODIFY_AUDIO_ROUTING`（signature 级）或由播放 App 自己 `AudioTrack.setPreferredDevice`；`cmd audio` / `cmd media_audio` 在 HyperOS 上根本不存在 |
-| 连/断某台蓝牙耳机 | ❌ | `cmd bluetooth_manager` 只有 `enable / disable / enableBle / disableBle / factoryReset / wait-for-state`，没有按设备 connect |
-| 蓝牙编码 / 采样率 / 位深 | ✅ | `dumpsys bluetooth_manager` 里 `Active:` 那台设备的 `mCodecConfig` |
-| 声音当前输出设备 | ✅ | `dumpsys audio` 的 `STREAM_MUSIC.Devices`，再拿 `bluetooth_manager` 的 `Active:` 补名字 |
-| 手机电量 / 充电 / 温度 / 电压 | ✅ | `dumpsys battery` 的 `level / plugged / temperature / voltage` |
-| Wi-Fi SSID / RSSI / 频率 / 速率 | ✅ | `cmd wifi status` |
-| 蓝牙耳机电量 | ❌ | 手机知道（设置里显示 25%），但这个值只在厂商蓝牙栈内存里：`Profile: BatteryService` 是空的、没有 shell 命令、`/data/misc/bluedroid` 不可读。详见 `docs/poc-earbud-battery.md` |
-| 来电号码 / 通话状态 | ✅ | `dumpsys telephony.registry` 的 `mCallState`（0 空闲 / 1 响铃 / 2 通话中）与 `mCallIncomingNumber` |
-| 接听 / 拒接 | ✅ | `input keyevent 79`（HEADSETHOOK，和耳机线控同一通道）、`input keyevent 6`（ENDCALL）。`cmd telecom` 在 HyperOS 上没有 accept/end 子命令，这条路不存在 |
-| 来电人姓名 | ❌ | 联系人库对 shell 不可读，只能显示号码 |
-| 读通知内容 / 通知里的封面 | ❌ | shell 不在通知 listener 白名单里，`dumpsys notification` 也不含 bitmap |
+已经不只是"上一首下一首"了：`v0.5.0` 的能力清单在下面。
 
 ---
 
-## 来电接听 / 拒接（0.3）
+## 能做什么
 
-设置里有一个开关「显示接听/拒接」，**默认关闭**——不接电话的时候界面跟平时一模一样。
-
-打开后：
-
-- 来电时整张卡片换成来电面板：左边 `来电` + 号码，右边绿色接听、红色拒接
-- 通话中只留一个红色挂断
-- 可选：`自动接听` + `等待 N 秒`（默认 3 秒，倒计时会显示在号码下面）
-- 可选：`通话时勿扰`，接通后开 `cmd notification set_dnd on`，挂断还原。注意 `settings put global zen_mode` 是假的，只有 `cmd notification set_dnd` 有效
-
-**边界，别指望太多**：
-
-1. 只对运营商原生通话有效，微信/QQ 那种应用内语音不走这条路
-2. 只能显示号码，显示不了来电人姓名（联系人库 shell 读不到）
-3. `keyevent 79` 能否在你这个 ROM 上真正接通，得用一通真实来电验证——这也是我唯一没能在你机器上验证的一环
-4. 自动接听跑在轮询线程里，靠 `mCallState` 从 0 变 1 触发；如果手机在深睡，可能晚一两秒
-
----
-
-## 进度条和封面：试过什么，最后怎么拿到的
-
-### 走不通的（别重复踩）
-
-| 试的路子 | 结果 |
+| 分类 | 能力 |
 |---|---|
-| `dumpsys media_session` 的 `metadata:` | 只有 `description=歌名, 歌手, 专辑`，没有 duration，没有 bitmap |
-| 同上 `PlaybackState` | 有 `position / speed / actions`，**没有 duration** |
-| `dumpsys notification --noredact` | extras 只有 `android.title / android.text`，`progress=0 / progressMax=0`，`reduced.images=true` |
-| 外部接口猜封面（网易云搜索 / iTunes） | 能对上大部分，但会猜错、要联网；作者明确不做 |
-| 截锁屏裁封面 | 能裁（156×156），但依赖亮屏和锁屏布局，太脆 |
-
-关键线索是**锁屏上的媒体控件能显示进度和封面**——系统拿到了，只是 `dumpsys` 不往外打。
-
-### 走通的那条：app_process + Binder
-
-`MediaSessionManager.getActiveSessions()` → `MediaController.getMetadata()` → `MediaMetadata` 里的 `METADATA_KEY_DURATION` / `METADATA_KEY_ALBUM_ART`。
-
-普通桌面 App 需要 `MEDIA_CONTENT_CONTROL`（signature 级）才拿得到；但 **adb shell 起 `app_process` 时 uid=2000，这个权限是平台直接授的**，hidden API 限制用反射绕。
-
-三个兼容性坑（都写在 `bridge/Bridge.java` 里）：
-
-1. `ISessionManager$Stub$Proxy.getSessions` 在 Android 16 上是 **3 个参数** `(ComponentName, int userId, String packageName)`，不是老版本那 1 个
-2. 返回的是 `List<MediaSession$Token>`；`token.getBinder()` 直接给 `ISessionController$Stub$Proxy`，再套 `asInterface()` 会抛 `IllegalArgumentException`
-3. `getPlaybackState().getSpeed()` 返回 null，别直接拆箱
-
-实测（Xiaomi 15 / HyperOS / Android 16）：
-
-```
-[bridge] uid=2000 api=37 sessions=2
-keys=[ALBUM_ART, ARTIST, DISPLAY_TITLE, DURATION, MEDIA_ID, ALBUM, TITLE, ...]
-DURATION=232893  ALBUM_ART=bitmap 363x363
-```
-
-构建（需要 JDK，仅作者侧一次性成本，用户拿到的是现成 dex）：
-
-```bash
-javac -nowarn -encoding UTF-8 --release 8 -d .tmp/classes bridge/Bridge.java
-java -cp r8.jar com.android.tools.r8.D8 --min-api 26 --output bridge/out .tmp/classes/com/deck/Bridge.class
-```
-
-### 集成方式
-
-主状态继续走 `dumpsys`（便宜、`poll_ms` 一次），只在**曲目变化时**跑一次桥接补 duration 和封面：
-
-- 后端：`adb.rs` 的 `bridge_push` / `bridge_query` + 轮询线程 `last_bridge_key` 去重 + `extra` 事件
-- 前端：`Player.tsx` 按 key 对齐后画封面和进度条；位置 = `position_ms + (uptime_ms - updated_ms) × speed`，暂停时冻结
-- 桥接失败（dex 没带、权限被拦）→ 自动退回占位图，不影响主流程
-
-## 需要你帮忙：ADB 还能挖出什么？
-
-> 2026-12-11 更新：下面第 1、3 条已验通（见上节），剩下的是耳机电量、seek、按设备切换输出。
-
-这个项目的天花板就是 `adb shell` 能看见什么。下面这些是我试过但没打通的，**如果你有新思路，欢迎开 issue 带命令和输出**：
-
-1. **曲目时长**：有没有哪个 ROM / 播放器会把 duration 打进 `dumpsys media_session`、`dumpsys audio` 或 logcat（`adb logcat -b all | grep -i duration`）？不同厂商差异很大，样本越多越好。
-2. **封面字节**：`dumpsys notification` 在某些 ROM 上会不会带 `largeIcon` 的 bitmap？或者 `cmd notification` 有没有未公开的子命令能导出通知的 extras？
-3. **`app_process` 路线**：Android 自带 `app_process`，理论上可以 `app_process /system/bin com.example.Probe` 跑一个自己编译的 dex，直接调 `MediaSessionManager.getActiveSessions()` 拿全量 `MediaMetadata`（含 duration 和 album art）。这条路**不需要在手机上装应用**（dex 推过去、跑完删掉），但需要 JDK + Android build-tools 编 dex。我这边没验证，因为不想为了 PoC 往系统里塞 JDK/SDK；**如果你环境齐全，这条最有可能一举解决进度条 + 封面**。
-4. **免安装的通知监听**：`cmd notification allow_listener` 能不能给一个临时的 shell 侧组件授权？（试过 `allow_listener` 需要组件已安装，纯 shell 不行。）
-5. **其他 ROM 的隐藏开关**：HyperOS 上 `cmd media_session` 只有 4 个子命令，AOSP / 三星 / Pixel 上是不是更多？跑一下 `adb shell cmd media_session` 把 usage 贴出来就很有用。
-
-**提交格式建议**：
-
-```bash
-adb shell getprop ro.product.model
-adb shell getprop ro.build.version.release
-adb shell dumpsys media_session | head -80
-# 你要证明的那条命令 + 输出
-```
-
-> 目标一直没变：**手机上不装任何东西、电脑上只用 adb**。任何需要 root、需要装 APK、需要给通知读取权限的方案，都不在这个项目的范围内（那种事 KDE Connect 已经做了）。
+| 播放控制 | 播放 / 暂停、上一首 / 下一首、手机音量调节（拖滑块或滚轮微调） |
+| 曲目信息 | 标题、艺人、专辑、所属 App、播放/暂停/缓冲状态 |
+| 进度 | 实时播放位置 + 总时长，底部进度条（总时长来自桥接程序） |
+| 封面 | 播放器带专辑封面，同时作为卡片背景虚化铺底 |
+| 来电 | 来电弹出的接听 / 拒接面板、可选自动接听（带倒计时）、可选通话勿扰、来电时窗口跳中央 |
+| 设备状态 | 手机电量百分比、是否充电（有线 / 无线）、电池温度电压、机型 |
+| 音频路由 | 当前输出设备（蓝牙名 / 手机外放）、蓝牙编码（LDAC / AAC / SBC…）、采样率位深、声道 |
+| 网络 | Wi-Fi 信号强度、频段、协商速率、协议（ax / ac） |
+| 窗口 | 无边框卡片、四边吸附、贴边自动隐藏（留把手）、置顶、记忆位置 |
+| 系统 | 托盘菜单（显示/隐藏、上一首、播放暂停、下一首、设置、重新连接、退出）、单实例、开机自启 |
+| 连接 | 无线调试地址手填 / mDNS 自动发现、多设备下拉切换、断线自动重连 |
+| 外观 | 中文 / English 跟随系统或手动指定、主题色跟封面或自定义 |
 
 ---
 
-## 踩过的坑
+## 做不到什么（以及为什么）
 
-### ADB 侧
+这些是 ADB 层面的硬限制，不是没写完：
 
-1. **`dumpsys media_session` 里有多个会话块，必须挑对那个**
-   优先取 `Media button session is <pkg>/...` 后面那一块。早期按"第一个 `active=true`"取，结果抓到 telecom 的空会话，UI 直接空白。
-2. **状态要解析枚举名，不要解析数字**
-   `state=PlaybackState {state=PLAYING(3), ...}`：数字在不同 Android 版本上含义会漂，`PLAYING` 这个字面量稳定。
-3. **中文/日文标题会乱码**
-   adb 输出是 UTF-8，但 Windows 管道常按本地代码页（GBK）解。core 里 `smart_decode` 先试 UTF-8，失败再回退 GBK。
-4. **`volume --set` 会静默失败**
-   ```
-   $ adb shell cmd media_session volume --stream 3 --set 90
-   will set volume to index=90        # 返回 0，看起来成功了
-   $ adb shell ... --get
-   volume is 38                       # 实际没变
-   ```
-   可用路径只有 `input keyevent 24/25`。**一次按键 = 一个档**，实测这台机器 **10/档、范围 0..150**（不是所有机型都这样）。所以实现是：读当前值 → 算差值 → 批量按键 → 再读回校验、用实测差值反推档位宽度（最多 3 轮收敛）。
-5. **`position` 恒为 0**
-   顺带发现 `updated`（elapsedRealtime）也不刷新，所以"用 uptime 换算实时进度"只在部分播放器上成立；v0.2 干脆不画进度线，不显示假进度。
-6. **蓝牙编码会读错设备**
-   `dumpsys bluetooth_manager` 里有多台已配对设备的 block。必须先用 `Active: XX:...: REDMI Clip Neo` 拿到当前那台的 MAC，再去它的 block 里取 `CodecConfig`。早期直接取第一个 `CodecConfig`，把已断开耳机的 LDAC 显示成了当前编码（实际是 AAC）。
-7. **`adb mdns services` 在 HyperOS 上返回空**
-   只能拿 `adb devices -l` 兜底；无线调试端口每次重启都会变，所以"发现"是每次现扫，不缓存。
-8. **无线调试要 `adb pair`**
-   首次必须 `adb pair IP:PORT` + 六位配对码，之后 `adb connect`。程序里没做配对 UI（配对码交互成本高），首次请用命令行。
-9. **每条命令都要 `-s <serial>`**
-   同时插 USB 又连着无线时，不带 `-s` 一律 `more than one device`。
-10. **`adb.exe` 不在 PATH**
-    便携包里自带 `adb/` 三件套（`adb.exe` + `AdbWinApi.dll` + `AdbWinUsbApi.dll`），启动时按「exe 同目录 → PATH」顺序探测。
+| 需求 | 现状 | 原因 |
+|---|---|---|
+| 拖进度条到任意位置 | ❌ | `cmd media_session` 只有 `dispatch`（上一首/暂停/播放…），没有 seek 子命令；Binder 直连 `MediaController` 需要非 shell 权限 |
+| 读播放列表 / 队列 / 搜索 | ❌ | MediaSession 的 queue 需要 `MEDIA_CONTENT_CONTROL` 之外的额外权限，且各家 App 大量不填 |
+| 来电人姓名 | ❌ | 通讯录查询要 `READ_CONTACTS`；`telephony.registry` 只给号码 |
+| 单独调某个 App 的音量 | ❌ | shell 只有流级音量（`input keyevent 24/25`），没有 per-app 通道 |
+| 蓝牙耳机电量（左/右/仓） | ❌ | `dumpsys battery` 只有手机电池；耳机数据走厂商私有广播（需要装 App 或用小米/华为自家服务） |
+| 锁屏状态下精确控制 | ⚠️ | 走 `input keyevent` 可以，但部分 ROM 会拦 |
 
-12. **`cmd telecom` 没有接听/挂断**：HyperOS 上 `cmd telecom help` 只有 `set-phone-account-*`、`cleanup-stuck-calls` 之类，没有 `accept-ringing-call` / `end-call`（新一些的 AOSP 才有）。接听只能走 `input keyevent`。
-13. **`cmd notification set_dnd` 才是真的**：`settings put global zen_mode 1` 读回来还是 0，看着成功其实没生效。
-14. **无线调试端口会变**：`192.168.33.244:42609` 过一夜变成 `:37071`，配置里写死就掉线。好在 `adb mdns services` 这次能列出 `_adb-tls-connect._tcp` 的新端口，程序里的自动发现就是干这个的。
-
-### 透明窗体侧（Windows）
-
-11. **大半径外发光会被窗口边界切成直角黑框**
-    `box-shadow: 0 10px 28px` 超出窗口的部分被裁掉，剩下的在浅色桌面上就是一圈硬边。改成 1px 描边 + `0 1px 3px` 的极淡投影。
-12. **`decorations: false` 就没有系统关闭键**
-    必须自己补：卡片右上角 ×（`hide_window`）+ 托盘「隐藏到托盘」。而且窗口被隐藏后，几何轮询要跳过它（`if !is_visible() { continue; }`），否则鼠标位置会把它 `show()` 回来。
-13. **Tauri v2 的同步命令跑在主线程**
-    一次 `adb.exe` 往返 150~600ms，同步命令期间 UI 线程被占死 → 点一下卡一下、拖动直接失效。全部改 `async` + `spawn_blocking`，并把 adb 句柄拆成"控制"和"轮询"两把锁。
-14. **合成点击的坐标不能按 CSS 算**
-    按钮内 padding、DPI 缩放、内容偏移叠起来能差十几个像素。自测时先截图放大定位真实中心，再 `SetCursorPos + mouse_event`，否则点了没反应会误判成"功能坏了"。
+想推翻其中某条的，欢迎开 issue 带着 `dumpsys` 输出。
 
 ---
 
-## 架构
+## 为什么不是 KDE Connect / MacroDroid
 
-```
-crates/media-core/          # 纯 Rust，无 UI 依赖，可单测
-  parse.rs                  # dumpsys 文本 → Snapshot / 电量 / 路由 / Wi-Fi
-  adb.rs                    # adb 进程封装（每条命令带 -s）
-src-tauri/                  # Tauri 2 外壳
-  lib.rs                    # 命令、托盘、单实例、调度器
-  geometry.rs               # 贴边吸附 / 滑出隐藏 / 位置持久化
-  config.rs                 # 便携 config.ini（exe 同目录）
-src/                        # React 前端
-  components/Player.tsx     # 主卡片
-  components/Settings.tsx   # 设置页（点保存自动退回）
-  components/DeviceDiag.tsx # 设备诊断（只在设置页）
-  i18n.ts                   # zh / en 两套字典，跟随系统
-```
+那类方案的思路是"两端都装 App"，能力当然更强，代价是：手机上要装东西、要授予通知读取 / 无障碍 / 电池白名单，还要在后台常驻一个服务。
 
-数据流：`调度线程` 每 500 ms 跑 `dumpsys media_session` 等命令 → 解析成 `Snapshot` → `emit("snapshot")` → 前端 `setState`。控制命令从 UI 走 `invoke` → `spawn_blocking` → adb。
+这个项目的取舍是反过来的：**手机上不留任何东西**，能力边界换"开箱即用"。如果你需要双向传文件、剪贴板同步、通知镜像，那还是 KDE Connect 更合适。
 
 ---
 
-## 构建
+## 快速开始
 
-需要：Node 20+、pnpm、Rust（Windows 上推荐 `x86_64-pc-windows-gnu` + LLVM-MinGW，免装 MSVC 链接器）。
+### 1. 手机准备（一次性）
 
-```bash
-pnpm install
-pnpm exec vite build                       # 前端 → dist/
-cargo build --release --target x86_64-pc-windows-gnu -p androidmusicdeck
-bash tools/package.sh                      # 组装 dist/AndroidMusicDeck-v*-win64.zip
+设置 → 关于手机 → 连点"版本号" 7 次 → 开发者选项 → **无线调试** 打开。
+
+> 有线也行：USB 连上后 `adb devices` 里出现设备即可，程序会自动选第一个在线设备。
+
+### 2. 电脑上
+
+1. 下载 [Releases](https://github.com/tlytroy/AndroidMusicDeck/releases) 里的 `AndroidMusicDeck-v*-win64.zip`，解压到任意目录（绿色版，不写注册表）
+2. 双击 `AndroidMusicDeck.exe`
+3. 点右上角 `×` 旁边的齿轮进设置 → 点「发现」自动抓无线调试地址（或手填 `192.168.x.x:端口`）→ 保存
+4. 手机上先放一首歌，卡片就会跟上了
+
+包内已带 `adb/`（platform-tools 三件套）和 `bridge/`（读时长和封面用），不需要另外装。
+
+---
+
+## 工作原理
+
+三层，全部围绕 ADB：
+
+**1. 读状态**（每 500ms 一次 `adb shell`）
+
+```
+dumpsys media_session      → 当前 MediaSession、播放状态、position/uptime、metadata 标题艺人
+cmd media_session volume   → 媒体流音量
+dumpsys battery            → 电量、充电方式、温度、电压
+dumpsys bluetooth_manager  → 当前 A2DP 设备、编码、采样率（需要先切到该设备的 block）
+cmd wifi status            → 信号、频段、速率
+dumpsys telephony.registry → mCallState / mCallIncomingNumber
 ```
 
-`tools/package.sh` 会把 exe、`WebView2Loader.dll`、`adb/` 三件套、`bridge/classes.dex`（读时长和封面的桥接程序）、配置样例和使用说明一起打成一个 zip。
+一次 shell 里用分隔符把几段拼起来跑，省进程启动开销。
 
-改桥接程序才需要 JDK；不改的话仓库里已经有编译好的 `bridge/out/classes.dex`，直接打包即可：
+**2. 控制**
 
-```bash
-javac -nowarn -encoding UTF-8 --release 8 -d .tmp/classes bridge/Bridge.java
-java -cp .tmp/toolchain/r8.jar com.android.tools.r8.D8 --min-api 26 --output bridge/out .tmp/classes/com/deck/Bridge.class
+```
+cmd media_session dispatch play|pause|next|previous
+input keyevent 24 / 25        → 音量加减（cmd media_session volume --set 是静默无效的坑）
+input keyevent 79 / 6         → 接听 / 挂断
+cmd notification set_dnd on|off → 通话勿扰
 ```
 
-> ⚠️ Windows 上 `WebView2Loader.dll` 必须和 exe 放一起，否则启动直接报找不到 DLL。
+**3. 桥接补数（可选）**
+
+`dumpsys` 不给总时长和封面，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个 8.5 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION` 和 `ALBUM_ART`，输出一段 JSON + PNG 到 stdout：
+
+```
+adb shell CLASSPATH=/data/local/tmp/amdbridge.dex app_process / Bridge
+```
+
+跑完就退出，不留进程、不装包、不给权限。桥接起不来时会自动退回"无封面 + 无进度条"，不影响播放控制。
 
 ---
 
 ## 配置（便携模式）
 
-配置写在 **exe 同目录的 `config.ini`**，删掉即恢复默认：
+配置就在 exe 同目录的 `config.ini`，改完重启生效；界面里的设置面板改的是同一份文件。
 
 ```ini
 [adb]
-path =                 ; 留空 = 自动探测
-serial = 192.168.1.5:41234
-discover = true        ; 没有在线设备时用 mDNS 扫无线调试端口
+path =            ; 留空 = 先找 exe 同目录 adb\adb.exe，再找 PATH
+serial =          ; 无线调试地址；留空 = 自动选第一个在线设备
+discover = true   ; 没在线设备时用 mDNS 找无线调试端口
+poll_ms = 500     ; 轮询间隔
 
 [window]
 always_on_top = true
-snap = true            ; 拖到屏幕边缘 16px 内自动吸附
-autohide = false       ; 贴边后鼠标离开就缩进屏幕
-lang = auto            ; auto / zh / en
+snap = true       ; 拖到边缘 18px 内吸附
+autohide = true   ; 吸附后鼠标离开自动缩进去，只露一条边
+lang = auto       ; auto / zh / en
+accent = cover    ; cover = 跟封面主色；也可以写 #ff375f
+
+[app]
+autostart = false
+
+[call]
+enabled = true        ; 来电时弹接听/拒接
+auto_answer = false   ; 自动接听
+answer_delay = 3      ; 自动接听前等几秒
+quiet = true          ; 通话期间勿扰，挂断还原
+pop_center = false    ; 来电时窗口跳到屏幕中央偏下
 ```
 
 ---
 
-## 连接手机
+## 构建
 
-1. 手机：设置 → 开发者选项 → **无线调试**（打开，保持屏幕解锁）
-2. 首次配对（命令行做一次就够）：
-   ```bash
-   adb pair 192.168.1.5:37123     # 手机「使用配对码配对设备」里给的端口和六位码
-   adb connect 192.168.1.5:41234  # 无线调试主端口
-   ```
-3. 电脑端打开 exe → 设置页 → 点「发现」→ 下拉里选设备 → 保存
+需要：Rust（`x86_64-pc-windows-gnu` target）、Node 18+、pnpm、LLVM-MinGW（提供 `dlltool`/`windres`）、JDK + Android build-tools（只在重新编译 `bridge/Bridge.java` 时需要）。
 
-## 托盘与单实例
+```bash
+# 前端
+pnpm install && pnpm exec vite build
 
-- 关窗口（×）只是收进托盘，ADB 轮询不中断
-- 托盘左键 = 显示/隐藏；右键菜单：显示 / 隐藏 / 上一首 / 播放暂停 / 下一首 / 设置… / 重新连接手机 / 退出
-- 再启动一次 exe 会通过单实例端口（47654）唤起已有窗口，不会开出第二个
+# 后端（debug）
+cargo build --target x86_64-pc-windows-gnu -p androidmusicdeck
+
+# 便携包（exe + WebView2Loader + adb + bridge）
+bash tools/package.sh
+```
+
+桥接程序（改了 Java 才需要重跑）：
+
+```bash
+javac -source 8 -target 8 -d bridge/out bridge/Bridge.java
+d8 --lib $ANDROID_HOME/platforms/android-34/android.jar --output bridge/out bridge/out/Bridge.class
+```
+
+---
+
+## 踩过的坑（挑几条最容易复现的）
+
+1. **`cmd media_session volume --set` 是静默无效的**：打印 `will set volume to index=90`、返回 0，但 `--get` 还是原值。只能用 `input keyevent 24/25`，实测每档 ±10。
+2. **`dumpsys media_session` 里有多段 `MediaSession` 记录**，第一个 block 常常没有状态甚至属于别的 App；要取 `Media button session` / `active=true` 那段，且 `state=PlaybackState` 必须限定在同一 block 里搜。
+3. **`metadata: size=11, description=歌名, 艺人, null`** —— 这是各家把三元组塞进 description 的常见形态，`size` 表示再有几个 key-value 行，但 shell 没有权限读那些 key。想拿 `DURATION` / `ALBUM_ART` 只能走桥接。
+4. **透明无边框窗口 + 大 box-shadow = 白底上一圈直角黑边**：窗口尺寸等于卡片尺寸时，外发光会被窗体边缘切出硬边。只留 1px 描边 + 极淡投影。
+5. **`position` 是"上报时刻"的位置**，要靠 `/proc/uptime` 和 `updated` 换算成"现在播到哪"；暂停时不能继续外推，否则会算出 `3:53 / 3:53`。
+6. **`app_process` 的首行必须是纯 JSON**：`System.out.println` 之外任何 stderr 噪声都会污染解析，落库时按"第一行能 `JSON.parse` 的就用它"。
+7. **Tauri 命令返回的是手写 view 结构体**：新增配置项只加进 `Config` 不够，不同步加进 `CfgView` 就会出现"改了配置但界面永远读不到"。
+8. **`adb shell` 里多条命令用 `;` 拼**，输出用 `echo @@VOL@@` 这类分隔符切开，比开三次进程快 3 倍。
+
+更多细节见 [`docs/`](docs/)：`PRD.md`（设计取舍）、`ARCHITECTURE.md`（模块与数据流）、`FEATURES.md`（功能清单与验收）、`poc-media-bridge.md`（桥接可行性验证）。
+
+---
 
 ## 状态
 
-| 里程碑 | 内容 | 状态 |
-|---|---|---|
-| M1 | 播放控制、音量、连接管理、托盘、单实例、设置页 | ✅ 0.1 |
-| M2 | 电量/温度/电压、输出设备与编码、Wi-Fi 诊断、四边磁吸、开机自启、中英双语 | ✅ 0.2 |
-| M3 | 来电接听/拒接面板、来电直出直回、勿扰、多设备下拉 | ✅ 0.3 |
-| M4 | 进度条 / 专辑封面（卡在 ADB 能力边界，见下） | ❓ 需要社区一起找路 |
-
-对应版本：[v0.1.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.1.0) ·
-[v0.2.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.2.0) ·
-[v0.3.0](https://github.com/tlytroy/AndroidMusicDeck/releases/tag/v0.3.0)
+- ✅ 媒体控制、设备状态、来电、贴边隐藏、托盘、多设备、中英双语 —— 已在 Xiaomi 15 (HyperOS 2 / Android 15) 上实测
+- 🟡 其它 ROM：协议层一样，但蓝牙编码名、勿扰开关、`app_process` 的 SELinux 策略各家不同，欢迎贴日志
+- ⬜ 进度条拖动 seek、播放列表、耳机电量 —— 见上文"做不到什么"
 
 ## License
 
-MIT
+GPL-3.0

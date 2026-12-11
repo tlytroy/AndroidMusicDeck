@@ -27,6 +27,8 @@ pub struct Config {
     pub autostart: bool,
     /// 界面语言：auto（跟随系统）/ zh / en
     pub lang: String,
+    /// 主题色：cover = 跟封面主色；否则 #rrggbb
+    pub accent: String,
     /// 显示来电接听/拒接按钮（默认关：不接电话时界面干净）
     pub call_enabled: bool,
     /// 来电自动接听
@@ -51,9 +53,10 @@ impl Default for Config {
             poll_ms: 500,
             always_on_top: true,
             snap: true,
-            autohide: false,
+            autohide: true,
             autostart: false,
             lang: "auto".to_string(),
+            accent: "cover".to_string(),
             call_enabled: false,
             auto_answer: false,
             answer_delay: 3,
@@ -88,11 +91,14 @@ always_on_top = __ONTOP__
 ; 拖到屏幕边缘 18px 内自动吸附
 snap = __SNAP__
 
-; 吸附到左右边后，鼠标离开就缩进去，只留 8px 的边可回拉
+; 吸附到四边后，鼠标离开就缩进去，只露一条边（带把手）可拉回来
 autohide = __AUTOHIDE__
 
 ; 界面语言：auto / zh / en（auto = 跟随系统）
 lang = __LANG__
+
+; 主题色：cover = 跟随封面主色；也可以写 #rrggbb（比如 #ff375f）
+accent = __ACCENT__
 
 [app]
 ; 开机自动启动
@@ -131,6 +137,7 @@ pub fn render(cfg: &Config) -> String {
         .replace("__AUTOHIDE__", if cfg.autohide { "true" } else { "false" })
         .replace("__AUTOSTART__", if cfg.autostart { "true" } else { "false" })
         .replace("__LANG__", &cfg.lang)
+        .replace("__ACCENT__", &cfg.accent)
         .replace("__CALLENABLED__", if cfg.call_enabled { "true" } else { "false" })
         .replace("__AUTOANSWER__", if cfg.auto_answer { "true" } else { "false" })
         .replace("__ANSWERDELAY__", &cfg.answer_delay.to_string())
@@ -246,6 +253,15 @@ fn parse(text: &str) -> Result<Config, String> {
             "call.quiet" | "call.call_quiet" => cfg.call_quiet = parse_bool(val, &full)?,
             "call.pop_center" | "call.popup_center" => {
                 cfg.pop_center = parse_bool(val, &full)?
+            }
+            "window.accent" | "app.accent" => {
+                // 只认 "#rrggbb"，其它（空、cover、手改坏的值）都当"跟随封面"
+                cfg.accent = if v.starts_with('#') && v.len() == 7 {
+                    v.to_string()
+                } else {
+                    "cover".to_string()
+                };
+                continue;
             }
             "window.lang" | "app.lang" => {
                 let v = val.to_ascii_lowercase();

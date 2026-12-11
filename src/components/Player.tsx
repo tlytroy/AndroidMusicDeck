@@ -5,6 +5,7 @@ import { codecLine, routeFull, routeName } from "../types";
 import VolumeControl from "./VolumeControl";
 import AlbumArt from "./AlbumArt";
 import { t } from "../i18n";
+import { DEFAULT_ACCENT, applyAccent, extractAccent } from "../color";
 
 interface Props {
   snap: Snapshot;
@@ -19,6 +20,8 @@ interface Props {
   callEnabled: boolean;
   /** 桥接补回来的总时长 + 封面（按曲目 key 对齐，可能为 null） */
   extra: ExtraInfo | null;
+  /** 主题色：cover = 跟封面主色；#rrggbb = 用户指定 */
+  accent: string;
 }
 
 const fmt = (ms: number) => {
@@ -29,7 +32,7 @@ const fmt = (ms: number) => {
   return `${m}:${String(s).padStart(2, "0")}`;
 };
 
-function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnabled, extra }: Props) {
+function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnabled, extra, accent }: Props) {
   const { now } = snap;
 
   // 桥接程序的曲目 key（和 Rust 侧一致），对上了才用它的时长和封面
@@ -37,6 +40,25 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
   const matched = extra && extra.key === trackKey ? extra : null;
   const cover = matched?.art ?? null;
   const duration = matched?.duration ?? 0;
+
+  // 主题色：封面主色（取不到就用默认粉）或用户自定义
+  useEffect(() => {
+    let alive = true;
+    if (accent && accent !== "cover") {
+      applyAccent(accent);
+      return;
+    }
+    if (!cover) {
+      applyAccent(DEFAULT_ACCENT);
+      return;
+    }
+    extractAccent(cover).then((c) => {
+      if (alive) applyAccent(c);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [accent, cover]);
   // 只有真的在播时才用 uptime 往前推；暂停/停止就停在它上报的位置
   const lived =
     now.position_ms +
@@ -171,7 +193,11 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
                     opacity={device.battery.charging ? 0.95 : 0.7}
                   />
                 </svg>
-                {device.battery.charging && <i className="bat-bolt" aria-hidden>⚡</i>}
+                {device.battery.charging && (
+                  <svg className="bat-bolt" viewBox="0 0 10 14" width="7" height="10" aria-hidden>
+                    <path d="M6 0.5 1 8h2.6L4 13.5 9 6H6.4z" fill="currentColor" />
+                  </svg>
+                )}
                 {device.battery.level}%
               </span>
             )}

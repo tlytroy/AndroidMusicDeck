@@ -194,6 +194,7 @@ struct CfgView {
     autohide: bool,
     autostart: bool,
     lang: String,
+    accent: String,
     call_enabled: bool,
     auto_answer: bool,
     answer_delay: u32,
@@ -238,6 +239,7 @@ fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
         autohide: cfg.autohide,
         autostart: cfg.autostart,
         lang: cfg.lang.clone(),
+        accent: cfg.accent.clone(),
         call_enabled: cfg.call_enabled,
         auto_answer: cfg.auto_answer,
         answer_delay: cfg.answer_delay,
@@ -282,6 +284,7 @@ async fn save_config(
     autohide: Option<bool>,
     autostart: Option<bool>,
     lang: Option<String>,
+    accent: Option<String>,
     call_enabled: Option<bool>,
     auto_answer: Option<bool>,
     answer_delay: Option<u32>,
@@ -299,6 +302,7 @@ async fn save_config(
         autohide: autohide.unwrap_or(old.autohide),
         autostart: autostart.unwrap_or(old.autostart),
         lang: lang.unwrap_or(old.lang),
+        accent: accent.unwrap_or(old.accent),
         call_enabled: call_enabled.unwrap_or(old.call_enabled),
         auto_answer: auto_answer.unwrap_or(old.auto_answer),
         answer_delay: answer_delay.unwrap_or(old.answer_delay).clamp(0, 60),
@@ -635,8 +639,20 @@ pub fn run() {
                     });
                     eprintln!("[app] --hidden 启动，窗口收进托盘");
                 }
-                if let (Some(x), Some(y)) = (cfg.x, cfg.y) {
-                    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                match (cfg.x, cfg.y) {
+                    (Some(x), Some(y)) => {
+                        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+                    }
+                    // 第一次运行：放屏幕正中偏下，别贴着左上角
+                    _ => {
+                        if let (Ok(size), Ok(Some(mon))) = (w.outer_size(), w.current_monitor()) {
+                            let mp = mon.position();
+                            let ms = mon.size();
+                            let x = mp.x + (ms.width as i32 - size.width as i32) / 2;
+                            let y = mp.y + (ms.height as f64 * 0.62) as i32 - size.height as i32 / 2;
+                            let _ = w.set_position(tauri::PhysicalPosition::new(x.max(0), y.max(0)));
+                        }
+                    }
                 }
             }
 
