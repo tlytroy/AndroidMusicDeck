@@ -152,6 +152,7 @@ export default function App() {
       <Settings
         cfg={cfg}
         device={device}
+        onSaved={(c) => setCfg(c)}
         onBack={() => {
           if (isTauri()) void invoke("resize_for", { view: "player" }).catch(() => {});
           setView("player");

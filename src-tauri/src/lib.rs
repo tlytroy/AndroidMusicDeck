@@ -37,8 +37,8 @@ pub(crate) struct AppState {
     device: Mutex<DeviceStatus>,
     /// 窗口几何偏好（吸附/贴边隐藏/鼠标悬停），由 geometry 线程消费
     geom: Arc<Mutex<geometry::GeomPrefs>>,
-    /// 启动时读到的配置（只读）
-    cfg: Config,
+    /// 当前生效的配置；设置页保存后立即替换，轮询线程和 get_config 都读这一份
+    cfg: Mutex<Config>,
 }
 
 /// 把阻塞活丢给线程池，等它算完再回给前端。UI 线程全程不阻塞。
@@ -246,7 +246,7 @@ fn device_status(state: tauri::State<'_, Arc<AppState>>) -> DeviceStatus {
 
 #[tauri::command]
 fn get_config(state: tauri::State<'_, Arc<AppState>>) -> CfgView {
-    let cfg = &state.cfg;
+    let cfg = state.cfg.lock().unwrap().clone();
     CfgView {
         serial: state.adb.lock().unwrap().serial.clone(),
         adb: cfg.adb.clone(),
@@ -309,7 +309,7 @@ async fn save_config(
     call_quiet: Option<bool>,
     pop_center: Option<bool>,
 ) -> Result<String, String> {
-    let old = state.cfg.clone();
+    let old = state.cfg.lock().unwrap().clone();
     let cfg = Config {
         adb: adb.unwrap_or(old.adb),
         serial: serial.clone(),
@@ -330,6 +330,8 @@ async fn save_config(
         y: old.y,
     };
     let path = config::save(&cfg).map_err(|e| e.to_string())?;
+    // 新配置立刻成为当前配置：下一次 get_config / 轮询就按新值工作，无需重启
+    *state.cfg.lock().unwrap() = cfg.clone();
 
     // 开机自启：系统侧立即落地（写失败只记日志，别挡住其它设置保存）
     if autostart.is_some() {
@@ -343,6 +345,7 @@ async fn save_config(
         let mut g = state.geom.lock().unwrap();
         g.snap = cfg.snap;
         g.autohide = cfg.autohide;
+        g.pop_center = cfg.pop_center;
     }
 
     {
@@ -626,7 +629,7 @@ pub fn run() {
                     force_open: false,
                     pop_center: cfg.pop_center,
                 })),
-                cfg: cfg.clone(),
+                cfg: Mutex::new(cfg.clone()),
             });
             app.manage(state.clone());
 
@@ -700,14 +703,10 @@ pub fn run() {
 
             // 状态轮询线程（在自己的线程里，不碰 UI 线程）
             let handle = app.handle().clone();
-            let poll_ms = cfg.poll_ms;
             // 桥接：只在曲目变化时跑一次，避免每轮 poll 都起进程
             let mut last_bridge_key = String::new();
             let bridge_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let discover = cfg.discover;
-            let auto_answer = cfg.auto_answer && cfg.call_enabled;
-            let answer_delay = cfg.answer_delay as i64;
-            let call_quiet = cfg.call_quiet && cfg.call_enabled;
             std::thread::spawn(move || {
                 let mut misses = 0u32;
                 let started = std::time::Instant::now();
@@ -767,6 +766,16 @@ pub fn run() {
                                 }
                             }
                         }
+                        // 每轮都读当前配置：设置页保存后立即生效，不用重启
+                        let (_call_enabled, auto_answer, answer_delay, call_quiet) = {
+                            let c = state.cfg.lock().unwrap();
+                            (
+                                c.call_enabled,
+                                c.call_enabled && c.auto_answer,
+                                c.answer_delay as i64,
+                                c.call_enabled && c.call_quiet,
+                            )
+                        };
                         match snap.call.state {
                             1 => {
                                 if auto_answer {
@@ -813,8 +822,9 @@ pub fn run() {
                             );
                             // 来电/通话中：强制把窗口从屏幕边缘拽出来，并顶到最前
                             {
+                                let call_enabled = state.cfg.lock().unwrap().call_enabled;
                                 let mut g = state.geom.lock().unwrap();
-                                let want = snap.call.state != 0;
+                                let want = snap.call.state != 0 && call_enabled;
                                 if g.force_open != want {
                                     g.force_open = want;
                                     eprintln!("[geom] force_open={want}");
@@ -879,6 +889,7 @@ pub fn run() {
                             let _ = handle.emit("offline", ());
                         }
                     }
+                    let poll_ms = state.cfg.lock().unwrap().poll_ms;
                     std::thread::sleep(Duration::from_millis(poll_ms));
                 }
             });

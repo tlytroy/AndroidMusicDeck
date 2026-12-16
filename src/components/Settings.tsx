@@ -8,10 +8,12 @@ interface Props {
   cfg: Cfg;
   device: DeviceStatus;
   onBack: () => void;
+  /** 保存成功后把最新配置立即交给上层（来电开关等要马上生效） */
+  onSaved: (cfg: Cfg) => void;
 }
 
 /** 设置面板：临时占满卡片，改完点保存写回 exe 同目录的 config.ini */
-export default function Settings({ cfg, device, onBack }: Props) {
+export default function Settings({ cfg, device, onBack, onSaved }: Props) {
   const [serial, setSerial] = useState(cfg.serial);
   const [adb, setAdb] = useState(cfg.adb);
   const [discover, setDiscover] = useState(cfg.discover);
@@ -87,6 +89,12 @@ export default function Settings({ cfg, device, onBack }: Props) {
       const ok = String(r).split("|")[1] === "true";
       if (ok) {
         setNote(t("set.savedOk"));
+        // 后端 state.cfg 已更新；前端这份旧 cfg 也要换掉，否则返回播放器还是旧开关
+        try {
+          onSaved(await invoke<Cfg>("get_config"));
+        } catch {
+          /* 读失败不影响已写盘的保存，返回后下次打开会重新读 */
+        }
         // 语言改了要整页重来才生效，交给调用方刷新
         if (lang !== cfg.lang) {
           window.setTimeout(() => window.location.reload(), 350);
