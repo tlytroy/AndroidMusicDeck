@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DeviceStatus, ExtraInfo, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
@@ -66,6 +66,50 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
   const position = duration > 0 ? Math.min(duration, Math.max(0, lived)) : 0;
   const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   const hasTrack = Boolean(now.title);
+
+  // ===== 喜欢（目前只有网易云有可靠信号：liked 为 boolean 时才显示爱心） =====
+  const [likePending, setLikePending] = useState<{ key: string; target: boolean } | null>(null);
+  const [likeInFlight, setLikeInFlight] = useState(false);
+  const likeToken = useRef<{ key: string; target: boolean } | null>(null);
+  // 换歌就把未确认的乐观状态清掉
+  useEffect(() => {
+    setLikePending(null);
+    setLikeInFlight(false);
+    likeToken.current = null;
+  }, [trackKey]);
+  // 快照确认了新状态，乐观层可以退场
+  useEffect(() => {
+    if (likePending && now.liked === likePending.target) setLikePending(null);
+  }, [now.liked, likePending]);
+  const likedShown = likePending ? likePending.target : now.liked;
+  const showLike = hasTrack && typeof likedShown === "boolean";
+  const likeLocked = likeInFlight || likePending !== null;
+  const onToggleLike = async () => {
+    if (!showLike || likeLocked || typeof now.liked !== "boolean") return;
+    const target = !likedShown;
+    const token = { key: trackKey, target };
+    likeToken.current = token;
+    setLikePending(token);
+    setLikeInFlight(true);
+    try {
+      await invoke<string>("toggle_like");
+      // 网易云处理动作是异步的：给快照一点时间；超时还没变就回到真实状态
+      window.setTimeout(() => {
+        setLikePending((p) => (p === token ? null : p));
+      }, 3500);
+    } catch (e) {
+      if (likeToken.current === token) {
+        setLikePending(null);
+        setLikeInFlight(false);
+      }
+      void invoke("client_error", { msg: `like failed: ${String(e)}` }).catch(() => {});
+    } finally {
+      if (likeToken.current === token) {
+        likeToken.current = null;
+        setLikeInFlight(false);
+      }
+    }
+  };
 
   const codecLabel = codecLine(device);
   const title = hasTrack ? now.title : online ? t("player.nothing") : t("player.offline");
@@ -259,6 +303,27 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
               <path fill="currentColor" d="M15 6h2v12h-2V6zM5 6l9 6-9 6V6z" />
             </svg>
           </button>
+
+          {showLike && (
+            <button
+              className={`btn btn-like ${likedShown ? "is-liked" : ""}`}
+              onClick={() => void onToggleLike()}
+              disabled={likeLocked}
+              aria-label={likedShown ? t("player.liked") : t("player.like")}
+              aria-pressed={likedShown}
+              title={likedShown ? t("player.liked") : t("player.like")}
+            >
+              <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden>
+                <path
+                  d="M12 20.8l-1.4-1.3C5.6 15 2.4 12 2.4 8.4 2.4 5.4 4.8 3 7.8 3c1.7 0 3.4.8 4.2 2.1C12.8 3.8 14.5 3 16.2 3c3 0 5.4 2.4 5.4 5.4 0 3.6-3.2 6.6-8.2 11.1L12 20.8z"
+                  fill={likedShown ? "currentColor" : "none"}
+                  stroke="currentColor"
+                  strokeWidth={likedShown ? 0 : 1.7}
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </button>
+          )}
 
           <div className="gap" />
 

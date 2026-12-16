@@ -226,6 +226,56 @@ body,
   background: #ff4f72;
 }
 
+/* 喜欢：未喜欢是空心，喜欢后是实心红心 */
+.btn-like {
+  color: rgba(255, 255, 255, 0.62);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.2s ease,
+    transform 0.12s ease;
+}
+
+.btn-like:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn-like.is-liked {
+  color: #ff4d6d;
+  background: color-mix(in srgb, #ff4d6d 16%, transparent);
+  box-shadow: 0 0 12px color-mix(in srgb, #ff4d6d 38%, transparent);
+}
+
+.btn-like.is-liked:hover {
+  color: #ff6b84;
+  background: color-mix(in srgb, #ff4d6d 26%, transparent);
+}
+
+.btn-like:disabled {
+  cursor: default;
+}
+
+.btn-like.is-liked svg {
+  animation: like-pop 0.3s ease;
+}
+
+.btn-like.is-liked:active {
+  transform: scale(0.9);
+}
+
+@keyframes like-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 /* ---------- 音量 ---------- */
 
 .volume {
@@ -852,8 +902,7 @@ body,
   );
 }
 
-.controls,
-.call {
+.controls {
   position: relative;
   z-index: 1;
 }

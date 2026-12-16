@@ -10,6 +10,8 @@ export interface NowPlaying {
   position_ms: number;
   updated_ms: number;
   speed: number;
+  /** 网易云：true=红心喜欢，false=未喜欢，null=不支持/未知 */
+  liked: boolean | null;
 }
 
 /** 桥接程序补回来的信息：总时长 + 封面（按曲目 key 对齐） */
@@ -47,6 +49,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
     position_ms: 0,
     updated_ms: 0,
     speed: 1,
+    liked: null,
   },
   volume: 0,
   volume_max: 150,
@@ -68,6 +71,7 @@ export const MOCK_SNAPSHOT: Snapshot = {
     position_ms: 106000,
     updated_ms: 0,
     speed: 1,
+    liked: false,
   },
   volume: 38,
   volume_max: 150,
@@ -251,4 +255,3 @@ export function routeFull(d: DeviceStatus): string {
   if (r.bt_active_but_not_routing) bits.push("（蓝牙在线但未走蓝牙）");
   return bits.join(" · ");
 }
-

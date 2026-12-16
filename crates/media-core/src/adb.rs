@@ -331,4 +331,24 @@ impl Adb {
         };
         Some((json, art))
     }
+
+    /// 触发当前播放器的「喜欢」自定义动作（网易云：action=com.netease.cloudmusic.STAR）。
+    /// 成功返回 `{"ok":true,...}`，无可用动作或发送失败返回 Err。
+    pub fn bridge_like(&self) -> Result<String, String> {
+        let cmd = format!(
+            "CLASSPATH={} app_process /system/bin com.deck.Bridge --like",
+            BRIDGE_DEX
+        );
+        let text = self.shell(&cmd).map_err(|e| e.to_string())?;
+        let json = text
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('{'))
+            .map(|l| l.trim().to_string())
+            .ok_or_else(|| "桥接程序没有返回结果".to_string())?;
+        if json.contains("\"error\"") {
+            return Err(json);
+        }
+        Ok(json)
+    }
 }

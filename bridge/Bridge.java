@@ -14,6 +14,8 @@ import java.util.List;
  * 直接读 MediaSession，回答两件事：
  *   1. METADATA_KEY_DURATION —— 做真进度条
  *   2. ALBUM_ART —— 显示真封面
+ *   3. --like —— 调用当前播放器的「喜欢」自定义动作（目前已知网易云：
+ *      name=like / action=com.netease.cloudmusic.STAR）
  *
  * 不依赖 android.jar（全部反射），手机侧不装任何 APK。
  * dex 推到 /data/local/tmp，跑完删除。
@@ -36,14 +38,17 @@ public class Bridge {
 
     static boolean json = false;
     static String artPath = null;
+    static boolean like = false;
 
     public static void main(String[] args) {
         for (int i = 0; i < args.length; i++) {
             if ("--json".equals(args[i])) json = true;
+            else if ("--like".equals(args[i])) { json = true; like = true; }
             else if ("--art".equals(args[i]) && i + 1 < args.length) artPath = args[++i];
         }
         try {
-            run();
+            if (like) runLike();
+            else run();
         } catch (Throwable t) {
             if (json) System.out.println("{\"error\":\"" + esc(String.valueOf(root(t))) + "\"}");
             else { System.out.println(TAG + " FATAL " + t); t.printStackTrace(System.out); }
@@ -81,6 +86,13 @@ public class Bridge {
             String album = (String) call(md, "getString", new Class<?>[]{String.class}, K_ALBUM);
             Object durO = call(md, "getLong", new Class<?>[]{String.class}, K_DURATION);
             long dur = (durO instanceof Long) ? (Long) durO : 0L;
+            Boolean liked = null;
+            Object rating = call(md, "getRating", new Class<?>[]{String.class},
+                    "android.media.metadata.USER_RATING");
+            if (rating != null) {
+                Object h = call(rating, "hasHeart", new Class<?>[]{});
+                if (h instanceof Boolean) liked = (Boolean) h;
+            }
 
             Object st = call(ctrl, "getPlaybackState", new Class<?>[]{});
             int state = -1;
@@ -108,6 +120,7 @@ public class Bridge {
                         + "\",\"artist\":\"" + esc(artist) + "\",\"album\":\"" + esc(album)
                         + "\",\"duration\":" + dur + ",\"position\":" + pos
                         + ",\"state\":" + state + ",\"artW\":" + aw + ",\"artH\":" + ah
+                        + ",\"liked\":" + (liked == null ? "null" : liked.toString())
                         + ",\"artFile\":" + (artFile == null ? "null" : "\"" + esc(artFile) + "\"")
                         + "}");
             } else {
@@ -121,6 +134,86 @@ public class Bridge {
             any = true;
         }
         if (!any) fail("no session with metadata");
+    }
+
+    /**
+     * 点一下「喜欢」。系统只提供 sendCustomAction(pkg, action, extras)，
+     * 真正要发的是 CustomAction.getAction()，不是给人看的 display name。
+     */
+    static void runLike() {
+        try {
+            Object mgr = sessionManager();
+            if (mgr == null) { fail("no ISessionManager"); return; }
+            Method getSessions = find(mgr.getClass(), "getSessions");
+            if (getSessions == null) { fail("no getSessions"); return; }
+            Class<?>[] pt = getSessions.getParameterTypes();
+            Object[] argv = new Object[pt.length];
+            for (int k = 0; k < pt.length; k++) argv[k] = (pt[k] == int.class) ? Integer.valueOf(0) : null;
+            List<?> sessions = (List<?>) getSessions.invoke(mgr, argv);
+            if (sessions == null) { fail("sessions=null"); return; }
+
+            Object pick = null;
+            String pickPkg = null;
+            String pickAction = null;
+            // 第一轮只看正在播的会话；找不到再放宽到任意带 like 动作的会话
+            for (int pass = 0; pass < 2 && pick == null; pass++) {
+                for (Object token : sessions) {
+                    Object ctrl = call(token, "getBinder", new Class<?>[]{});
+                    if (ctrl == null) continue;
+                    Object st = call(ctrl, "getPlaybackState", new Class<?>[]{});
+                    if (st == null) continue;
+                    int state = -1;
+                    Object s = call(st, "getState", new Class<?>[]{});
+                    if (s instanceof Integer) state = (Integer) s;
+                    if (pass == 0 && state != 3 && state != 6) continue;
+                    Object acts = call(st, "getCustomActions", new Class<?>[]{});
+                    if (!(acts instanceof List)) continue;
+                    for (Object a : (List<?>) acts) {
+                        if (!isLikeAction(a)) continue;
+                        pick = ctrl;
+                        pickAction = (String) call(a, "getAction", new Class<?>[]{});
+                        pickPkg = (String) call(ctrl, "getPackageName", new Class<?>[]{});
+                        break;
+                    }
+                    if (pick != null) break;
+                }
+            }
+            if (pick == null) { fail("no like action"); return; }
+            sendCustomAction(pick, pickPkg, pickAction);
+            System.out.println("{\"ok\":true,\"pkg\":\"" + esc(pickPkg)
+                    + "\",\"action\":\"" + esc(pickAction) + "\"}");
+        } catch (Throwable t) {
+            if (json) System.out.println("{\"error\":\"" + esc("like: " + String.valueOf(root(t))) + "\"}");
+            else System.out.println(TAG + " like failed: " + root(t));
+        }
+    }
+
+    static boolean isLikeAction(Object a) {
+        String name = (String) call(a, "getName", new Class<?>[]{});
+        String action = (String) call(a, "getAction", new Class<?>[]{});
+        if (action == null || action.isEmpty()) return false;
+        String lower = action.toLowerCase();
+        if (lower.equals("com.netease.cloudmusic.star")) return true;
+        if (name == null) return false;
+        String n = name.trim().toLowerCase();
+        return n.equals("like") || n.equals("heart") || n.equals("喜欢") || n.contains("喜欢");
+    }
+
+    static void sendCustomAction(Object ctrl, String pkg, String action) throws Throwable {
+        Throwable last = null;
+        for (Method m : ctrl.getClass().getMethods()) {
+            if (!m.getName().equals("sendCustomAction")) continue;
+            Class<?>[] ps = m.getParameterTypes();
+            if (ps.length != 3) continue;
+            try {
+                m.setAccessible(true);
+                m.invoke(ctrl, pkg, action, null);
+                return;
+            } catch (Throwable t) {
+                last = t;
+            }
+        }
+        throw new RuntimeException(last == null ? "no sendCustomAction method" : String.valueOf(root(last)));
     }
 
     static void fail(String why) {

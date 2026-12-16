@@ -13,16 +13,16 @@
 
 ## 它是什么
 
-一只常驻桌面的小卡片：显示手机正在播什么，能切歌、能调手机音量、能接电话、能看手机电量和当前输出设备（蓝牙编码 / Wi-Fi 信号）。
+一只常驻桌面的小卡片：显示手机正在播什么，能切歌、能调手机音量、能给喜欢的歌点爱心、能接电话、能看手机电量和当前输出设备（蓝牙编码 / Wi-Fi 信号）。
 
 - **零手机端安装**：只跑 `adb shell`，读 `dumpsys media_session`，写 `cmd media_session dispatch`
-- **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控
+- **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控；爱心按钮目前只测试了网易云音乐，其他 App 未测试
 - **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，目标是"双击即用"，不需要 Python / Node 运行时
 - **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根带把手的边
 - **来电能在电脑上接**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断瞬间回到原样
-- **颜色跟着封面走**：播放键、进度条、音量条的强调色默认从封面取主色，也能在设置里写死
+- **颜色跟着封面走**：播放键、进度条、音量条和点亮后的爱心，强调色默认从封面取主色，也能在设置里写死
 
-已经不只是"上一首下一首"了：`v0.5.0` 的能力清单在下面。
+已经不只是"上一首下一首"了：`v0.6.0` 的能力清单在下面。
 
 ---
 
@@ -31,6 +31,7 @@
 | 分类 | 能力 |
 |---|---|
 | 播放控制 | 播放 / 暂停、上一首 / 下一首、手机音量调节（拖滑块或滚轮微调） |
+| 喜欢 | 爱心按钮：点一下喜欢 / 再点一下取消，红心状态跟随当前曲目刷新。**目前只测试了网易云音乐**，其他播放器未测试；不支持该动作的播放器不显示爱心 |
 | 曲目信息 | 标题、艺人、专辑、所属 App、播放/暂停/缓冲状态 |
 | 进度 | 实时播放位置 + 总时长，底部进度条（总时长来自桥接程序） |
 | 封面 | 播放器带专辑封面，同时作为卡片背景虚化铺底 |
@@ -117,13 +118,14 @@ cmd notification set_dnd on|off → 通话勿扰
 
 **3. 桥接补数（可选）**
 
-`dumpsys` 不给总时长和封面，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个 8.5 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION` 和 `ALBUM_ART`，输出一段 JSON + PNG 到 stdout：
+`dumpsys` 不给总时长、封面和喜欢状态，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个约 11 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION`、`ALBUM_ART` 和 `USER_RATING`，输出一段 JSON + PNG 到 stdout；点了爱心时，同一个桥接程序会给当前曲目发送「喜欢 / 取消喜欢」动作（目前只实测了网易云音乐的 `com.netease.cloudmusic.STAR`）：
 
-```
-adb shell CLASSPATH=/data/local/tmp/amdbridge.dex app_process / Bridge
+```bash
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --json   # 时长 / 封面 / 喜欢状态
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --like   # 切换当前曲目的喜欢
 ```
 
-跑完就退出，不留进程、不装包、不给权限。桥接起不来时会自动退回"无封面 + 无进度条"，不影响播放控制。
+跑完就退出，不留进程、不装包、不给权限。桥接起不来时会自动退回"无封面、无进度条、无爱心"，不影响播放控制。
 
 ---
 
@@ -186,7 +188,7 @@ d8 --lib $ANDROID_HOME/platforms/android-34/android.jar --output bridge/out brid
 
 1. **`cmd media_session volume --set` 是静默无效的**：打印 `will set volume to index=90`、返回 0，但 `--get` 还是原值。只能用 `input keyevent 24/25`，实测每档 ±10。
 2. **`dumpsys media_session` 里有多段 `MediaSession` 记录**，第一个 block 常常没有状态甚至属于别的 App；要取 `Media button session` / `active=true` 那段，且 `state=PlaybackState` 必须限定在同一 block 里搜。
-3. **`metadata: size=11, description=歌名, 艺人, null`** —— 这是各家把三元组塞进 description 的常见形态，`size` 表示再有几个 key-value 行，但 shell 没有权限读那些 key。想拿 `DURATION` / `ALBUM_ART` 只能走桥接。
+3. **`metadata: size=11, description=歌名, 艺人, null`** —— 这是各家把三元组塞进 description 的常见形态，`size` 表示再有几个 key-value 行，但 shell 没有权限读那些 key。想拿 `DURATION` / `ALBUM_ART` / `USER_RATING` 只能走桥接。
 4. **透明无边框窗口 + 大 box-shadow = 白底上一圈直角黑边**：窗口尺寸等于卡片尺寸时，外发光会被窗体边缘切出硬边。只留 1px 描边 + 极淡投影。
 5. **`position` 是"上报时刻"的位置**，要靠 `/proc/uptime` 和 `updated` 换算成"现在播到哪"；暂停时不能继续外推，否则会算出 `3:53 / 3:53`。
 6. **`app_process` 的首行必须是纯 JSON**：`System.out.println` 之外任何 stderr 噪声都会污染解析，落库时按"第一行能 `JSON.parse` 的就用它"。

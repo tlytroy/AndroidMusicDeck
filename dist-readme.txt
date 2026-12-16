@@ -1,4 +1,4 @@
-AndroidMusicDeck v0.5.0  (Windows x64 便携版)
+AndroidMusicDeck v0.6.0  (Windows x64 便携版)
 ============================================
 
 在电脑上控制手机正在播放的音乐/音量，不需要在手机上装 App，
@@ -18,7 +18,7 @@ androidmusicdeck.exe   主程序
 WebView2Loader.dll     WebView2 加载器，必须和 exe 放在一起
 adb\adb.exe            ADB 本体（随包附带，不依赖系统环境）
 config.ini             首次运行自动生成，改地址/轮询间隔/置顶都在这
-bridge\classes.dex     读「总时长 + 专辑封面」的桥接程序（可选，随包带）
+bridge\classes.dex     读「总时长 + 专辑封面 + 喜欢状态」、并给网易云音乐点喜欢的桥接程序（可选，随包带；喜欢功能目前只测了网易云音乐）
 config.ini.example     配置示例
 
 常见问题
@@ -30,3 +30,4 @@ config.ini.example     配置示例
 * 没有封面 / 没有进度条：`bridge\classes.dex` 没在 exe 同级目录，或手机侧被策略拦了。
   把 bridge 目录放回 exe 旁边重启即可；删掉它也能正常用，只是退回占位图标
 * 进度条能不能拖：不能，ADB 没有 seek 命令（可拖动的是音量条）
+* 爱心：只在网易云音乐上测试过（点一下喜欢 / 再点一下取消）；其他播放器尚未测试，不支持时不显示爱心

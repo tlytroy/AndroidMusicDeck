@@ -87,6 +87,24 @@ async fn set_volume(state: tauri::State<'_, Arc<AppState>>, value: i32) -> Resul
     r
 }
 
+/// 点一下「喜欢」（当前支持网易云音乐：自定义动作 com.netease.cloudmusic.STAR）。
+/// 发送动作由 bridge dex 完成，结果以下一次快照里的 liked 为准。
+#[tauri::command]
+async fn toggle_like(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let st = state.inner().clone();
+    let r = blocking(move || {
+        let dex = config::exe_dir().join("bridge").join("classes.dex");
+        let adb = st.adb.lock().unwrap();
+        if !adb.bridge_push(&dex) {
+            return Err("桥接程序推送失败".to_string());
+        }
+        adb.bridge_like()
+    })
+    .await?;
+    eprintln!("[like] -> {r:?}");
+    r
+}
+
 #[tauri::command]
 async fn connect(
     state: tauri::State<'_, Arc<AppState>>,
@@ -905,6 +923,7 @@ pub fn run() {
             hover,
             dispatch,
             set_volume,
+            toggle_like,
             connect,
             devices,
             reconnect,

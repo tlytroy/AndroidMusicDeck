@@ -32,6 +32,9 @@ pub struct NowPlaying {
     /// 上报位置时的 elapsedRealtime（毫秒，与 /proc/uptime 同源）
     pub updated_ms: u64,
     pub speed: f64,
+    /// 网易云「喜欢」状态：自定义动作 like 的图标是实心红心(2131239498)还是空心(2131239496)。
+    /// 其他播放器暂时没有可靠信号，保持 None。
+    pub liked: Option<bool>,
 }
 
 impl NowPlaying {
@@ -195,6 +198,22 @@ fn parse_block(block: &[&str]) -> Option<NowPlaying> {
             if let Some(p) = line.find("updated=") {
                 let num: String = line[p + 8..].chars().take_while(|c| c.is_ascii_digit()).collect();
                 np.updated_ms = num.parse().unwrap_or(0);
+            }
+            if np.package == "com.netease.cloudmusic" {
+                if let Some(p) = line.find("mName='like") {
+                    let tail = &line[p..];
+                    if let Some(i) = tail.find("mIcon=") {
+                        let icon: String = tail[i + 6..]
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit())
+                            .collect();
+                        np.liked = match icon.as_str() {
+                            "2131239498" => Some(true),
+                            "2131239496" => Some(false),
+                            _ => None,
+                        };
+                    }
+                }
             }
         }
         if line.contains("metadata:") {
