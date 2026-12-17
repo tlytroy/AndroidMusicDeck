@@ -5,11 +5,11 @@
 //! 2. **到期才取**：电量 60 s、路由 5 s、Wi-Fi 30 s，三个都不到期就纯睡眠；
 //! 3. **变化才发**：字段没变就不 emit，避免前端每 5 s 白重绘一次。
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use media_core::device::{split_snapshot, DeviceStatus, Fresh};
-use media_core::Adb;
 use tauri::{AppHandle, Emitter};
 
 use crate::AppState;
@@ -22,11 +22,11 @@ const WIFI_EVERY: Duration = Duration::from_secs(30);
 /// 即使什么都没变，也每小时补发一次，防止前端因重启/断线而永远停在旧值
 const HEARTBEAT: Duration = Duration::from_secs(3600);
 
-pub fn spawn(app: AppHandle, adb: Adb, state: Arc<AppState>) {
-    std::thread::spawn(move || run(app, adb, state));
+pub fn spawn(app: AppHandle, state: Arc<AppState>) {
+    std::thread::spawn(move || run(app, state));
 }
 
-fn run(app: AppHandle, adb: Adb, state: Arc<AppState>) {
+fn run(app: AppHandle, state: Arc<AppState>) {
     let mut status = DeviceStatus::default();
     let mut seen = DeviceStatus::default();
     let mut emitted_at = Instant::now() - HEARTBEAT;
@@ -36,6 +36,12 @@ fn run(app: AppHandle, adb: Adb, state: Arc<AppState>) {
     let mut failures = 0u32;
 
     loop {
+        // 离线 = 只睡觉。不 spawn adb，也就不会在后台反复弹黑框。
+        if !state.online.load(Ordering::SeqCst) {
+            failures = 0;
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
         let now = Instant::now();
         let fresh = Fresh {
             model: now >= next[3],
@@ -45,6 +51,8 @@ fn run(app: AppHandle, adb: Adb, state: Arc<AppState>) {
         };
 
         if fresh.model || fresh.battery || fresh.route || fresh.wifi {
+            // 每次取当前连接句柄：手动重连可能换了 serial / adb 路径
+            let adb = state.poll.lock().unwrap().clone();
             let raw = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 adb.device_snapshot(fresh.model, fresh.battery, fresh.route, fresh.wifi)
             }))

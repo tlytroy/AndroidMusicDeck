@@ -8,6 +8,20 @@ use std::process::{Command, Stdio};
 
 use crate::parse::{parse_snapshot, smart_decode, Snapshot};
 
+/// 所有 adb 子进程都必须走这里：后台程序（devtools/autostart）里不加这个标记，
+/// Windows 会给每个子进程闪一下黑色控制台窗口。
+fn quiet_command(exe: &std::path::Path) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 #[derive(Debug, Clone)]
 pub struct Adb {
     /// adb 可执行文件；Windows 上是 D:\platform-tools\adb.exe
@@ -25,15 +39,8 @@ impl Adb {
     }
 
     fn base(&self) -> Command {
-        let mut cmd = Command::new(&self.exe);
+        let mut cmd = quiet_command(&self.exe);
         cmd.arg("-s").arg(&self.serial);
-        cmd.stdin(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
         cmd
     }
 
@@ -90,10 +97,13 @@ impl Adb {
 
     /// 掉线就重连一次。
     pub fn ensure(&self) -> bool {
+        if self.serial.trim().is_empty() {
+            return false;
+        }
         if self.alive() {
             return true;
         }
-        let _ = Command::new(&self.exe)
+        let _ = quiet_command(&self.exe)
             .arg("connect")
             .arg(&self.serial)
             .output();
@@ -193,7 +203,7 @@ impl Adb {
     /// 无线调试的端口每次重启手机都会变，靠 mDNS 服务发现比让用户手填端口靠谱：
     /// 输出里带 `_adb-tls-connect._tcp` 的行，最后一个字段就是可 connect 的地址。
     pub fn mdns_services(&self) -> Vec<String> {
-        let Ok(o) = Command::new(&self.exe).arg("mdns").arg("services").output() else {
+        let Ok(o) = quiet_command(&self.exe).arg("mdns").arg("services").output() else {
             return Vec::new();
         };
         String::from_utf8_lossy(&o.stdout)
@@ -216,7 +226,7 @@ impl Adb {
             return self.ensure();
         }
         for addr in self.mdns_services() {
-            let _ = Command::new(&self.exe).arg("connect").arg(&addr).output();
+            let _ = quiet_command(&self.exe).arg("connect").arg(&addr).output();
             std::thread::sleep(std::time::Duration::from_millis(350));
             self.serial = addr.clone();
             if self.alive() {
@@ -229,7 +239,7 @@ impl Adb {
 
     /// `adb devices -l` 解析成 (serial, model, 是否 USB)。model 取不到时为空串。
     pub fn devices_detail(&self) -> Vec<(String, String, bool)> {
-        let Ok(o) = Command::new(&self.exe).arg("devices").arg("-l").output() else {
+        let Ok(o) = quiet_command(&self.exe).arg("devices").arg("-l").output() else {
             return Vec::new();
         };
         String::from_utf8_lossy(&o.stdout)
@@ -257,7 +267,7 @@ impl Adb {
 
     /// `adb devices -l` 里所有在线 serial。
     pub fn devices(&self) -> Vec<String> {
-        let Ok(o) = Command::new(&self.exe).arg("devices").output() else {
+        let Ok(o) = quiet_command(&self.exe).arg("devices").output() else {
             return Vec::new();
         };
         String::from_utf8_lossy(&o.stdout)

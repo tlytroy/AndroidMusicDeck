@@ -7,6 +7,14 @@
 
 const NAME: &str = "AndroidMusicDeck";
 
+#[cfg(windows)]
+fn quiet(exe: &str) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    cmd
+}
+
 /// 打开/关闭开机自启。返回 Err 时把原因原样给前端展示。
 pub fn apply(enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
@@ -28,7 +36,7 @@ pub fn apply(enabled: bool) -> Result<(), String> {
 pub fn is_enabled() -> bool {
     #[cfg(windows)]
     {
-        std::process::Command::new("reg")
+        quiet("reg")
             .args([
                 "query",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -59,7 +67,7 @@ fn command_line() -> Result<String, String> {
 fn win_apply(enabled: bool) -> Result<(), String> {
     if enabled {
         let value = command_line()?;
-        let out = std::process::Command::new("reg")
+        let out = quiet("reg")
             .args([
                 "add",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
@@ -78,7 +86,7 @@ fn win_apply(enabled: bool) -> Result<(), String> {
         }
     } else {
         // 不存在算成功：删一个本来就没有的值不该报错
-        let _ = std::process::Command::new("reg")
+        let _ = quiet("reg")
             .args([
                 "delete",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",

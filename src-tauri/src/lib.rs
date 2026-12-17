@@ -13,6 +13,7 @@ mod geometry;
 mod scheduler;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,6 +40,10 @@ pub(crate) struct AppState {
     geom: Arc<Mutex<geometry::GeomPrefs>>,
     /// 当前生效的配置；设置页保存后立即替换，轮询线程和 get_config 都读这一份
     cfg: Mutex<Config>,
+    /// 手机是否在线。后台发现只在启动时尝试一次，失败后 Idle，等用户手动「发现 / 保存 / 重连」。
+    online: AtomicBool,
+    /// 启动时那一次探测是否已经出结果（给「离线打开设置页」的判断用）
+    checked: AtomicBool,
 }
 
 /// 把阻塞活丢给线程池，等它算完再回给前端。UI 线程全程不阻塞。
@@ -54,6 +59,9 @@ where
 
 #[tauri::command]
 async fn snapshot(state: tauri::State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
     let st = state.inner().clone();
     blocking(move || {
         let adb = st.adb.lock().unwrap();
@@ -64,6 +72,9 @@ async fn snapshot(state: tauri::State<'_, Arc<AppState>>) -> Result<Snapshot, St
 
 #[tauri::command]
 async fn dispatch(state: tauri::State<'_, Arc<AppState>>, action: String) -> Result<(), String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
     let st = state.inner().clone();
     let act = action.clone();
     let r = blocking(move || {
@@ -77,6 +88,9 @@ async fn dispatch(state: tauri::State<'_, Arc<AppState>>, action: String) -> Res
 
 #[tauri::command]
 async fn set_volume(state: tauri::State<'_, Arc<AppState>>, value: i32) -> Result<(), String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
     let st = state.inner().clone();
     let r = blocking(move || {
         let adb = st.adb.lock().unwrap();
@@ -91,6 +105,9 @@ async fn set_volume(state: tauri::State<'_, Arc<AppState>>, value: i32) -> Resul
 /// 发送动作由 bridge dex 完成，结果以下一次快照里的 liked 为准。
 #[tauri::command]
 async fn toggle_like(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
     let st = state.inner().clone();
     let r = blocking(move || {
         let dex = config::exe_dir().join("bridge").join("classes.dex");
@@ -110,6 +127,7 @@ async fn connect(
     state: tauri::State<'_, Arc<AppState>>,
     serial: String,
 ) -> Result<bool, String> {
+    let serial = serial.trim().to_string();
     {
         let mut adb = state.adb.lock().unwrap();
         adb.serial = serial.clone();
@@ -121,7 +139,18 @@ async fn connect(
     config::save_serial(&serial);
 
     let st = state.inner().clone();
-    blocking(move || st.adb.lock().unwrap().ensure()).await
+    let target = serial.clone();
+    let ok = blocking(move || {
+        if target.is_empty() {
+            false
+        } else {
+            st.adb.lock().unwrap().ensure()
+        }
+    })
+    .await?;
+    state.online.store(ok, Ordering::SeqCst);
+    state.checked.store(true, Ordering::SeqCst);
+    Ok(ok)
 }
 
 #[tauri::command]
@@ -142,8 +171,17 @@ async fn reconnect(state: tauri::State<'_, Arc<AppState>>) -> Result<String, Str
     .await?;
     if serial.0 {
         config::save_serial(&serial.1);
+        {
+            let mut p = state.poll.lock().unwrap();
+            p.serial = serial.1.clone();
+        }
+        state.cfg.lock().unwrap().serial = serial.1.clone();
+        state.online.store(true, Ordering::SeqCst);
+        state.checked.store(true, Ordering::SeqCst);
         Ok(serial.1)
     } else {
+        state.online.store(false, Ordering::SeqCst);
+        state.checked.store(true, Ordering::SeqCst);
         Err("没有找到可用设备".into())
     }
 }
@@ -309,6 +347,7 @@ async fn save_config(
     call_quiet: Option<bool>,
     pop_center: Option<bool>,
 ) -> Result<String, String> {
+    let serial = serial.trim().to_string();
     let old = state.cfg.lock().unwrap().clone();
     let cfg = Config {
         adb: adb.unwrap_or(old.adb),
@@ -359,7 +398,17 @@ async fn save_config(
     eprintln!("[cfg] 已保存到 {}，serial={serial:?}", path.display());
 
     let st = state.inner().clone();
-    let ok = blocking(move || st.adb.lock().unwrap().ensure()).await?;
+    let target = serial.clone();
+    let ok = blocking(move || {
+        if target.is_empty() {
+            false
+        } else {
+            st.adb.lock().unwrap().ensure()
+        }
+    })
+    .await?;
+    state.online.store(ok, Ordering::SeqCst);
+    state.checked.store(true, Ordering::SeqCst);
     Ok(format!(
         "{}|{ok}",
         path.display()
@@ -417,6 +466,9 @@ async fn devices_list(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Devi
 /// - end:    KEYCODE_ENDCALL(6)
 #[tauri::command]
 async fn call_action(state: tauri::State<'_, Arc<AppState>>, action: String) -> Result<(), String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
     let key = match action.as_str() {
         "accept" => 79,
         "end" => 6,
@@ -448,12 +500,26 @@ async fn discover(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<String>,
     .await
 }
 
+/// 窗口真的显示出来时如果还没连上手机，就自动切到设置页，用户点「发现」或手填地址。
+fn open_settings_if_offline(app: &tauri::AppHandle) {
+    if let Some(st) = app.try_state::<Arc<AppState>>() {
+        if !st.online.load(Ordering::SeqCst) {
+            let h = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(180));
+                let _ = h.emit("open-settings", ());
+            });
+        }
+    }
+}
+
 fn show_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+    open_settings_if_offline(app);
 }
 
 fn toggle_window(app: &tauri::AppHandle) {
@@ -461,9 +527,7 @@ fn toggle_window(app: &tauri::AppHandle) {
         if w.is_visible().unwrap_or(false) {
             let _ = w.hide();
         } else {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
+            show_window(app);
         }
     }
 }
@@ -493,8 +557,10 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             let app = app.clone();
             std::thread::spawn(move || {
                 if let Some(st) = app.try_state::<Arc<AppState>>() {
-                    let adb = st.adb.lock().unwrap();
-                    let _ = adb.dispatch(action);
+                    if st.online.load(Ordering::SeqCst) {
+                        let adb = st.adb.lock().unwrap();
+                        let _ = adb.dispatch(action);
+                    }
                 }
             });
         }
@@ -502,7 +568,18 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
             let app = app.clone();
             std::thread::spawn(move || {
                 if let Some(st) = app.try_state::<Arc<AppState>>() {
-                    let ok = st.poll.lock().unwrap().recover();
+                    let (ok, serial) = {
+                        let mut p = st.poll.lock().unwrap();
+                        let ok = p.recover();
+                        (ok, p.serial.clone())
+                    };
+                    if ok {
+                        st.adb.lock().unwrap().serial = serial.clone();
+                        st.cfg.lock().unwrap().serial = serial.clone();
+                        config::save_serial(&serial);
+                    }
+                    st.online.store(ok, Ordering::SeqCst);
+                    st.checked.store(true, Ordering::SeqCst);
                     eprintln!("[tray] reconnect -> {ok}");
                     show_window(&app);
                 }
@@ -605,15 +682,9 @@ pub fn run() {
                 cfg.answer_delay
             );
 
-            let mut adb = Adb::new(exe.clone(), cfg.serial.clone());
-            if adb.serial.is_empty() {
-                adb.serial = adb.devices().into_iter().next().unwrap_or_default();
-                if adb.serial.is_empty() && cfg.discover {
-                    adb.recover();
-                }
-            }
-            // 轮询用独立句柄：同一个 serial，不同的进程调用，互不抢锁
-            let poll_adb = Adb::new(exe, adb.serial.clone());
+            // 后台绝不自己扫设备/扫 mDNS：只用保存过的地址试一次，失败就安静等手动操作。
+            let adb = Adb::new(exe.clone(), cfg.serial.clone());
+            let poll_adb = Adb::new(exe, cfg.serial.clone());
 
             let state = Arc::new(AppState {
                 adb: Mutex::new(adb),
@@ -630,6 +701,8 @@ pub fn run() {
                     pop_center: cfg.pop_center,
                 })),
                 cfg: Mutex::new(cfg.clone()),
+                online: AtomicBool::new(false),
+                checked: AtomicBool::new(false),
             });
             app.manage(state.clone());
 
@@ -686,49 +759,105 @@ pub fn run() {
                 });
             }
 
+            // 启动探测出结果后：没连上手机就自动打开设置页，让用户手动点「发现」或填地址。
+            // 已经连上则保持播放器界面；这条只在启动时判断一次，中途断线不会打扰界面。
+            {
+                let h = app.handle().clone();
+                let st = state.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..100 {
+                        if st.checked.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    std::thread::sleep(Duration::from_millis(1600));
+                    if !st.online.load(Ordering::SeqCst) {
+                        let _ = h.emit("open-settings", ());
+                    }
+                });
+            }
+
             build_tray(app.handle())?;
             eprintln!("[app] 托盘已建立");
 
             // 窗口几何：贴边吸附 / 贴边隐藏
             geometry::spawn(app.handle().clone(), state.geom.clone());
 
-            // 手机状态轮询（电量/路由/Wi-Fi），独立线程 + 独立 adb 句柄
-            // 注意：std::sync::Mutex 不可重入，两次 lock 写在一行会直接死锁（踩过）
-            let (dev_exe, dev_serial) = {
-                let a = state.adb.lock().unwrap();
-                (a.exe.clone(), a.serial.clone())
-            };
-            let dev_adb = Adb::new(dev_exe, dev_serial);
-            scheduler::spawn(app.handle().clone(), dev_adb, state.clone());
+            // 手机状态轮询（电量/路由/Wi-Fi）：离线时它只睡觉，不碰 adb
+            scheduler::spawn(app.handle().clone(), state.clone());
 
             // 状态轮询线程（在自己的线程里，不碰 UI 线程）
             let handle = app.handle().clone();
             // 桥接：只在曲目变化时跑一次，避免每轮 poll 都起进程
             let mut last_bridge_key = String::new();
             let bridge_busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let discover = cfg.discover;
             std::thread::spawn(move || {
-                let mut misses = 0u32;
                 let started = std::time::Instant::now();
                 let mut ringing_since: Option<std::time::Instant> = None;
                 let mut quiet_on = false;
+                let mut first_probe = true;
                 loop {
-                    // 单次快照出错、甚至 panic，都不许把整条轮询线程带走
+                    // 离线 = Idle：后台不 connect、不扫 mDNS、不反复起 adb。
+                    // 只有启动后的第一次（用已保存的地址）和用户手动「保存 / 重连」才会尝试连接。
+                    if !state.online.load(Ordering::SeqCst) {
+                        if first_probe {
+                            first_probe = false;
+                            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                let adb = state.poll.lock().unwrap();
+                                if adb.serial.trim().is_empty() {
+                                    false
+                                } else {
+                                    adb.ensure()
+                                }
+                            }))
+                            .ok()
+                            .unwrap_or(false);
+                            state.checked.store(true, Ordering::SeqCst);
+                            if ok {
+                                state.online.store(true, Ordering::SeqCst);
+                                eprintln!(
+                                    "[adb] 已连接 {}",
+                                    state.poll.lock().unwrap().serial
+                                );
+                            } else {
+                                state.online.store(false, Ordering::SeqCst);
+                                eprintln!("[adb] 未连接：后台查找已暂停，等待在设置页手动发现/连接");
+                                let _ = handle.emit("offline", ());
+                                std::thread::sleep(Duration::from_millis(250));
+                                continue;
+                            }
+                        } else {
+                            std::thread::sleep(Duration::from_millis(250));
+                            continue;
+                        }
+                    }
+
+                    // 单次快照出错、甚至 panic，都不许把整条轮询线程带走。
+                    // 这里只看 alive()，掉线也不自动重连——交给用户手动触发。
                     let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let mut adb = state.poll.lock().unwrap();
-                        if adb.ensure() {
-                            return adb.snapshot().ok();
+                        let adb = state.poll.lock().unwrap();
+                        if adb.alive() {
+                            adb.snapshot().ok()
+                        } else {
+                            None
                         }
-                        // 连续掉线才尝试自救，避免每轮都扫 mDNS 拖慢节奏
-                        misses += 1;
-                        if misses >= 6 && discover && adb.recover() {
-                            misses = 0;
-                            return adb.snapshot().ok();
-                        }
-                        None
                     }))
                     .ok()
                     .flatten();
+
+                    if out.is_none() {
+                        state.online.store(false, Ordering::SeqCst);
+                        state.checked.store(true, Ordering::SeqCst);
+                        eprintln!("[adb] 连接断开：后台查找已暂停，等待手动发现/重连");
+                        {
+                            let mut g = state.geom.lock().unwrap();
+                            g.force_open = false;
+                        }
+                        let _ = handle.emit("offline", ());
+                        std::thread::sleep(Duration::from_millis(250));
+                        continue;
+                    }
 
                     let mut out = out;
                     if let Some(snap) = out.as_mut() {
@@ -815,7 +944,6 @@ pub fn run() {
 
                     match out {
                         Some(snap) => {
-                            misses = 0;
                             eprintln!(
                                 "[poll] {} - {} | {:?} | vol={}",
                                 snap.now.title, snap.now.artist, snap.now.state, snap.volume

@@ -16,7 +16,6 @@ interface Props {
 export default function Settings({ cfg, device, onBack, onSaved }: Props) {
   const [serial, setSerial] = useState(cfg.serial);
   const [adb, setAdb] = useState(cfg.adb);
-  const [discover, setDiscover] = useState(cfg.discover);
   const [onTop, setOnTop] = useState(cfg.always_on_top);
   const [snap, setSnap] = useState(cfg.snap);
   const [autohide, setAutohide] = useState(cfg.autohide);
@@ -59,12 +58,6 @@ export default function Settings({ cfg, device, onBack, onSaved }: Props) {
     }
   };
 
-  // 进设置页就自动扫一次，省得每次都要点「发现」
-  useEffect(() => {
-    scan();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -73,7 +66,6 @@ export default function Settings({ cfg, device, onBack, onSaved }: Props) {
       const r = await invoke<string>("save_config", {
         serial,
         adb,
-        discover,
         alwaysOnTop: onTop,
         snap,
         autohide,
@@ -264,10 +256,6 @@ export default function Settings({ cfg, device, onBack, onSaved }: Props) {
         <DeviceDiag device={device} />
 
         <div className="s-foot">
-          <label className="s-check">
-            <input type="checkbox" checked={discover} onChange={(e) => setDiscover(e.target.checked)} />
-            {t("set.mdns")}
-          </label>
           <label className="s-check">
             <input type="checkbox" checked={onTop} onChange={(e) => setOnTop(e.target.checked)} />
             {t("set.onTop")}
