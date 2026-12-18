@@ -1,74 +1,121 @@
 # AndroidMusicDeck
 
-在 Windows 上控手机里正在放的音乐 —— **手机不装 App、不给通知读取权限、不用 root**，全部走 ADB。
+**在 Windows 桌面上，掌控手机里正在播放的声音。**
 
-![播放器](screenshots/screenshot-player.png)
+一只常驻桌面的小卡片：手机不用装 App、不用 root、不用给通知读取权限，只靠 ADB 就能切歌、调音量、拖进度条、点红心、接电话，还能顺手看手机电量、蓝牙编码和 Wi-Fi 信号。
+
+![AndroidMusicDeck 播放器](screenshots/screenshot-player.png)
 
 <p align="center">
-  <img src="screenshots/screenshot-call.png" width="49%" alt="来电面板">
-  <img src="screenshots/screenshot-settings.png" width="49%" alt="设置">
+  <img src="screenshots/screenshot-call.png" width="49%" alt="来电接听面板">
+  <img src="screenshots/screenshot-settings.png" width="49%" alt="设置与设备状态">
 </p>
+
+> ## 🎉 v0.6.3 新进展：进度条可以拖了！
+>
+> 以前它只能“看”播放到哪；现在可以**直接拖动底部进度条**跳到任意位置：拖的时候时间实时预览、圆点跟手，松手后手机端立即跳转并继续播放。也可以用键盘 `←` / `→`（5 秒）、`Shift + ←/→`（30 秒）、`Home` / `End`。
+>
+> 这不是换了一个普通播放器，而是继续坚持 **手机端零安装**：由随包的小桥接程序在 shell 会话里调用媒体会话的 `seekTo`。目前已在 **Xiaomi 15（HyperOS 2 / Android 15）+ 网易云音乐**真机验证通过；更多 App 的适配见下方[路线图](#接下来的开发路线)。
+
+**当前版本：`v0.6.3`** · [下载最新版](https://github.com/tlytroy/AndroidMusicDeck/releases) · [GPL-3.0](LICENSE)
+
+---
+
+## 目录
+
+- [它是什么](#它是什么)
+- [现在能做什么](#现在能做什么)
+- [高光时刻：进度条终于能拖了](#高光时刻进度条终于能拖了)
+- [开发历程](#开发历程)
+- [快速开始](#快速开始)
+- [工作原理](#工作原理)
+- [配置](#配置)
+- [构建](#构建)
+- [踩过的坑](#踩过的坑)
+- [接下来的开发路线](#接下来的开发路线)
 
 ---
 
 ## 它是什么
 
-一只常驻桌面的小卡片：显示手机正在播什么，能切歌、能调手机音量、能给喜欢的歌点爱心、能接电话、能看手机电量和当前输出设备（蓝牙编码 / Wi-Fi 信号）。
+起点很简单：我想在电脑上有一个顺眼的小控制器，能控制手机正在放的音乐，不想为了“上一首 / 下一首”在手机里再装一个要求一堆权限的 App。
 
-- **零手机端安装**：只跑 `adb shell`，读 `dumpsys media_session`，写 `cmd media_session dispatch`
-- **不挑播放器**：只要 App 往系统注册了 MediaSession（网易云、QQ 音乐、Spotify、本地播放器…）都能读能控；爱心按钮目前只测试了网易云音乐，其他 App 未测试
-- **Rust 核心 + Tauri 2 + React**：约 4 MB 原生程序，目标是"双击即用"，不需要 Python / Node 运行时
-- **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根带把手的边
-- **来电能在电脑上接**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断瞬间回到原样
-- **颜色跟着封面走**：播放键、进度条、音量条和点亮后的爱心，强调色默认从封面取主色，也能在设置里写死
-- **进度随手拖**：拖动底部进度条直接跳转播放位置，拖动时即时预览时间；也支持键盘 ←/→（5 秒）、Shift+←/→（30 秒）、Home/End
-- **离线安静待着**：启动没连上手机就把窗口停在设置页，后台不发 adb 请求、不反复扫 mDNS、不闪黑框；手点「发现」或保存地址后才连接，断线后也暂停后台查找
+于是有了 AndroidMusicDeck —— **Rust 核心 + Tauri 2 + React + 原生 WebView2** 的 Windows 桌面小组件，大约 4 MB 的原生程序，绿色便携，不需要 Python / Node 运行时。
 
-已经不只是"上一首下一首"了：`v0.6.3` 的能力清单在下面。
+几个最特别的地方：
 
----
-
-## 能做什么
-
-| 分类 | 能力 |
-|---|---|
-| 播放控制 | 播放 / 暂停、上一首 / 下一首、手机音量调节（拖滑块或滚轮微调） |
-| 喜欢 | 爱心按钮：点一下喜欢 / 再点一下取消，红心状态跟随当前曲目刷新。**目前只测试了网易云音乐**，其他播放器未测试；不支持该动作的播放器不显示爱心 |
-| 曲目信息 | 标题、艺人、专辑、所属 App、播放/暂停/缓冲状态 |
-| 进度 | 实时播放位置 + 总时长，底部进度条可拖动跳转（点击/拖动，指针跟手；桥接程序调用 `seekTo`，网易云音乐已实测） |
-| 封面 | 播放器带专辑封面，同时作为卡片背景虚化铺底 |
-| 来电 | 来电弹出的接听 / 拒接面板、可选自动接听（带倒计时）、可选通话勿扰、来电时窗口跳中央 |
-| 设备状态 | 手机电量百分比、是否充电（有线 / 无线）、电池温度电压、机型 |
-| 音频路由 | 当前输出设备（蓝牙名 / 手机外放）、蓝牙编码（LDAC / AAC / SBC…）、采样率位深、声道 |
-| 网络 | Wi-Fi 信号强度、频段、协商速率、协议（ax / ac） |
-| 窗口 | 无边框卡片、四边吸附、贴边自动隐藏（留把手）、置顶、记忆位置 |
-| 系统 | 托盘菜单（显示/隐藏、上一首、播放暂停、下一首、设置、重新连接、退出）、单实例、开机自启 |
-| 连接 | 无线调试地址手填、手动点「发现」枚举 mDNS/adb 设备、多设备下拉切换；启动未连上停在设置页，后台不自动扫描/重连 |
-| 外观 | 中文 / English 跟随系统或手动指定、主题色跟封面或自定义 |
+- **手机端零安装、零 root**：日常控制只跑 `adb shell`；需要时长 / 封面 / 红心 / 跳转进度时，也只是把随包带的一个约 15 KB 的 `classes.dex` 临时推到手机、以 `app_process` 跑完即退，不装 APK、不留常驻进程
+- **不是“电脑音乐播放器”**：它接管的是手机正在播放的音频，声音只从手机出来，电脑只是那个好看的遥控器
+- **从“能用”卷到“顺眼”**：圆角同心、无边框透明卡片、四边磁吸、离开自动收进屏幕边、鼠标贴边又滑回来、电量 / 关闭靠右上、强调色跟着专辑封面走
+- **离线也安静**：没连手机时停在设置页，后台不反复调用 adb、不狂扫 mDNS、不闪黑框；点「发现」或保存地址后才连接
+- **来电也不慌**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断后回到原来的界面
 
 ---
 
-## 做不到什么（以及为什么）
+## 现在能做什么
 
-这些是 ADB 层面的硬限制，不是没写完：
-
-| 需求 | 现状 | 原因 |
+| 分类 | 能力 | 状态 |
 |---|---|---|
-| 读播放列表 / 队列 / 搜索 | ❌ | MediaSession 的 queue 需要 `MEDIA_CONTENT_CONTROL` 之外的额外权限，且各家 App 大量不填 |
-| 来电人姓名 | ❌ | 通讯录查询要 `READ_CONTACTS`；`telephony.registry` 只给号码 |
-| 单独调某个 App 的音量 | ❌ | shell 只有流级音量（`input keyevent 24/25`），没有 per-app 通道 |
-| 蓝牙耳机电量（左/右/仓） | ❌ | `dumpsys battery` 只有手机电池；耳机数据走厂商私有广播（需要装 App 或用小米/华为自家服务） |
-| 锁屏状态下精确控制 | ⚠️ | 走 `input keyevent` 可以，但部分 ROM 会拦 |
+| 播放控制 | 播放 / 暂停、上一首 / 下一首、媒体滑块音量 / 滚轮微调 | ✅ 真机常用 |
+| **进度跳转** | **点击 / 拖动底部进度条任意跳转，拖动时即时预览；键盘微调** | ✅ **v0.6.3，小米 15 + 网易云实测** |
+| 曲目信息 | 标题、艺人、专辑、所属 App、播放 / 暂停 / 缓冲状态 | ✅ 真机常用 |
+| 歌曲喜欢 | 爱心按钮：点亮喜欢、再点取消；红心状态跟随曲目刷新 | ✅ 仅网易云音乐专门适配 |
+| 封面 | 锁屏同源专辑封面；封面虚化铺底；强调色默认跟随封面主色 | ✅ |
+| 来电 | 来电弹出接听 / 拒接面板；可选自动接听倒计时、通话勿扰、来电时跳到屏幕中央 | ✅ 真机验证 |
+| 设备状态 | 手机电量百分比、充电状态 / 充电方式、电池温度 / 电压、机型 | ✅ |
+| 音频路由 | 当前输出设备（蓝牙名 / 外放）、LDAC / AAC / SBC 编码、采样率 / 位深、声道 | ✅ |
+| 网络 | Wi-Fi 信号强度 / 频段 / 协商速率 / 协议 | ✅ |
+| 窗口 | 无边框卡片、四边吸附、贴边隐藏留把手、置顶、记忆位置 | ✅ |
+| 系统 | 托盘菜单（显示 / 隐藏、上一首、播放暂停、下一首、设置、重新连接、退出）、单实例、开机自启 | ✅ |
+| 连接 | 手填无线调试地址、手动点「发现」、多设备下拉；离线不自动扫描 | ✅ |
+| 外观 | 中文 / English 跟随系统或手选；主题色跟随封面或自定义 | ✅ |
 
-想推翻其中某条的，欢迎开 issue 带着 `dumpsys` 输出。
+> **适配范围说明（实话实说）**：基础的媒体会话读取和控制按 Android 标准协议实现；但目前完整实测主要在 **Xiaomi 15（HyperOS 2 / Android 15）**。**喜欢取消、拖动跳转**目前只对 **网易云音乐**完成了真机验证；其它 App 可能需要单独适配，清单见[路线图](#接下来的开发路线)。
 
 ---
 
-## 为什么不是 KDE Connect / MacroDroid
+## 高光时刻：进度条终于能拖了
 
-那类方案的思路是"两端都装 App"，能力当然更强，代价是：手机上要装东西、要授予通知读取 / 无障碍 / 电池白名单，还要在后台常驻一个服务。
+这是整个项目里最值得记下来的一段。
 
-这个项目的取舍是反过来的：**手机上不留任何东西**，能力边界换"开箱即用"。如果你需要双向传文件、剪贴板同步、通知镜像，那还是 KDE Connect 更合适。
+最开始我以为“拖进度条”是最基本的功能，结果查完 ADB 文档发现：`cmd media_session` 只提供了 `dispatch`（播放 / 暂停 / 上一首 / 下一首…），**根本没有 `seek <毫秒>` 子命令**。我们在 README 里甚至一度把它写进了“做不到什么”。
+
+但进度条明明显示在手机锁屏上，说明系统里一定有这个能力，只是普通的 `adb shell` 没把它露出来。继续往下挖：
+
+1. `dumpsys media_session` 只给标题 / 艺人 / 播放状态和 `position` / `updated`，拿不到总时长、封面、喜欢状态；这些字段都在 `MediaMetadata` 里，shell 默认没权限读；
+2. 于是写了一个**只依赖 Android 系统 API 的单文件 Java 小桥接**（`bridge/Bridge.java`），通过 `app_process` 在手机 shell 身份下运行、反射拿到当前活跃的 `ISessionController`；
+3. 先打通了 `DURATION`、`ALBUM_ART`、`USER_RATING` —— 封面和时长回来了，爱心也能点亮 / 取消了；
+4. 最后试着从控制器里调用 `seekTo(position)`：**成功了！** 现在拖动时界面先本地实时预览，松手才发一次命令；随后用“乐观显示 + 回读校验”等手机端的真实位置跟上，不会每移动一个像素就骚扰一次手机；
+5. 手感也补全了：点击进度条任意位置、拖动圆点跟手、键盘微调、无障碍 `role="slider"` / `aria-valuenow`。
+
+> 从“README 明确写着做不到”到“鼠标一拖，歌就从那里继续放”，这是这个项目最像魔法的一刻，也是“坚持手机端零安装”没有妥协的结果。
+
+---
+
+## 开发历程
+
+完整细节和踩坑记录见 [docs/DEVLOG.md](docs/DEVLOG.md)。这里放一条主线：
+
+| 时间 | 版本 / 阶段 | 发生了什么 |
+|---|---|---|
+| 12-10 | 原型 → **v0.1.0** | 先用 Python 验证思路 → 改用 Rust + Tauri 2 + React 重写，命名为 **AndroidMusicDeck**；打通 `dumpsys media_session` 播放控制、`input keyevent` 音量（发现 `--set` 是静默无效的坑）；加上便携 `config.ini`、设置面板、托盘、单实例、mDNS、便携包；确定项目边界并写了首批 ADB 能力探测报告 |
+| 12-10 | **v0.2.0** | UI 集中打磨：透明无边框、四边磁吸、贴边隐藏与拉手、无关闭框 bug 修复为右上角 `×` + 托盘隐藏、开机自启、`--hidden` 静默启动、圆角 / 按钮 / 图标居中；同时补齐电量、音频路由、Wi-Fi 等 M2 设备状态 |
+| 12-10 | **v0.3.0** | 来电功能上线：`telephony.registry` 读来电状态与号码，卡片秒变接听 / 拒接面板；可选自动接听倒计时、通话勿扰、来电强制弹出并跳到中央；修复切换动画的残留问题 |
+| 12-11 | **v0.4 / v0.5.0** | **关键突破：`app_process` 桥接**。从 ADB 拿不到的总时长、专辑封面、`USER_RATING` 全部读到了；UI 重排：封面 + 虚化背景、进度行、圆角同心、电量 / 关闭靠右上，音量条缩短到 75%；**主题色跟随封面主色**、设置页重写、首次运行屏幕居中、多设备下拉、中英双语 |
+| 12-16 | **v0.6.0** | 爱心喜欢功能：发现真正要发的是动作值 `com.netease.cloudmusic.STAR` 而不是显示名 `like`；真机上空心 ↔ 红心、`USER_RATING` 与图标同步变化；顺带修复来电面板被后写 CSS 覆盖的回归 |
+| 12-16 | **v0.6.1** | 修一个很隐蔽的状态问题：设置页保存后主轮询还拿着旧 `Config`，导致来电开关不立即生效；改成 `Mutex<Config>` 统一读最新值，真机来电复测通过 |
+| 12-17 | **v0.6.2** | 用户在后台没连手机时发现疯狂扫设备、弹黑框 → 改成离线 = Idle：后台不跑 adb、不自动 mDNS / 重连，启动没连上停在设置页，只有手点「发现」或保存地址才手动连接 |
+| 12-18 | **v0.6.3** | **可拖动进度条**！桥接新增 `--seek <ms>` → `ISessionController$Stub$Proxy.seekTo`；真机拖到 25% 位置，手机端从 87 秒跳到约 65 秒并继续播放；README / 发布包 / 截图文案全部同步 |
+
+### 一路学到的事
+
+1. **`cmd media_session volume --set` 打印“will set volume”却静默无效**，真正能改音量的是 `input keyevent 24 / 25`（实测每档 ±10）。
+2. **`dumpsys media_session` 是多段 block**，要找 `Media button session` / `active=true` 的那段，而且状态必须在同一 block 里配对。
+3. **`PlaybackState.position` 是“上报那一刻”的位置**：要用 `/proc/uptime` 和 `updated` 外推；暂停时不能继续外推。
+4. **`app_process` 输出必须是干净 JSON**：任何 stderr / 日志混入都会毁掉解析；要按行找最后一个 JSON。
+5. **Tauri 命令返回的是手写 `CfgView`**：新增配置字段只加到 `Config` 不够，忘记加进 `CfgView` 就会出现“保存了但界面永远读不到”。
+6. **透明无边框窗口的坑**：大 `box-shadow` 在窗体边缘会被切出一圈直角黑边；贴边隐藏漏出太窄只见圆角；动态窗口记得检查 `IsWindowVisible`，否则隐藏后还会被自己弹回来。
+7. **真机体验比“代码能编过”重要**：按钮被 flex 压扁、电量 / 关闭不放右上、背景虚化盖住文字、按钮颜色没跟封面……这些都不是单元测试能发现的，是一个个截图盯出来的。
 
 ---
 
@@ -76,76 +123,78 @@
 
 ### 1. 手机准备（一次性）
 
-设置 → 关于手机 → 连点"版本号" 7 次 → 开发者选项 → **无线调试** 打开。
+设置 → 关于手机 → 连点「版本号」7 次 → 开发者选项 → **无线调试** 打开，记下 IP 和端口。
 
-> 有线也行：USB 连上后 `adb devices` 里出现设备即可，程序会自动选第一个在线设备。
+> 有线也可以：USB 连上并在手机确认调试授权即可。
+>
+> 程序不需要在手机安装任何 APK；桥接程序 `bridge/Bridge.java` 只是随 Windows 包附带的可执行数据，运行时通过系统自带的 `app_process` 临时调用。
 
 ### 2. 电脑上
 
-1. 下载 [Releases](https://github.com/tlytroy/AndroidMusicDeck/releases) 里的 `AndroidMusicDeck-v*-win64.zip`，解压到任意目录（绿色版，不写注册表）
-2. 双击 `AndroidMusicDeck.exe`
-3. 启动时没连上手机，窗口会直接停在设置页 → 点「发现」抓无线调试地址（或手填 `192.168.x.x:端口`）→ 保存；已连上时点右上角齿轮可再进设置
-4. 手机上先放一首歌，卡片就会跟上了
+1. 到 [Releases](https://github.com/tlytroy/AndroidMusicDeck/releases) 下载最新的 `AndroidMusicDeck-v*-win64.zip`，解压到任意目录（绿色版，不写注册表）
+2. 双击 `androidmusicdeck.exe`
+3. 启动时没连上手机，窗口会直接停在设置页：点「发现」抓无线调试地址（或手填 `192.168.x.x:端口`）→ 保存。已经连上时，点右上角齿轮可以进设置
+4. 在手机上放一首歌，卡片就跟上了
 
-包内已带 `adb/`（platform-tools 三件套）和 `bridge/`（读时长和封面用），不需要另外装。
+包内已经包含 `adb/`、`bridge/classes.dex` 和 `WebView2Loader.dll`，不需要另外安装。
 
 ---
 
 ## 工作原理
 
-三层，全部围绕 ADB：
+整个程序围绕 ADB 分三层：
 
-**1. 读状态**（每 500ms 一次 `adb shell`）
+### 1. 读状态（约每 500 ms 一次 `adb shell`）
 
 ```
-dumpsys media_session      → 当前 MediaSession、播放状态、position/uptime、metadata 标题艺人
+dumpsys media_session      → 当前 MediaSession、播放状态、position/uptime、标题/艺人
 cmd media_session volume   → 媒体流音量
 dumpsys battery            → 电量、充电方式、温度、电压
-dumpsys bluetooth_manager  → 当前 A2DP 设备、编码、采样率（需要先切到该设备的 block）
+dumpsys bluetooth_manager  → 当前 A2DP 设备、编码、采样率
 cmd wifi status            → 信号、频段、速率
 dumpsys telephony.registry → mCallState / mCallIncomingNumber
 ```
 
-一次 shell 里用分隔符把几段拼起来跑，省进程启动开销。
+把多条命令用分隔符拼在一次 shell 调用里，省下多次进程启动的开销。
 
-**2. 控制**
+### 2. 控制
 
 ```
 cmd media_session dispatch play|pause|next|previous
-input keyevent 24 / 25        → 音量加减（cmd media_session volume --set 是静默无效的坑）
-input keyevent 79 / 6         → 接听 / 挂断
+input keyevent 24 / 25       → 音量加减
+input keyevent 79 / 6        → 接听 / 挂断
 cmd notification set_dnd on|off → 通话勿扰
 ```
 
-**3. 桥接补数（可选）**
+### 3. 桥接补数（可选）
 
-`dumpsys` 不给总时长、封面和喜欢状态，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个约 11 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION`、`ALBUM_ART` 和 `USER_RATING`，输出一段 JSON + PNG 到 stdout；点了爱心时，同一个桥接程序会给当前曲目发送「喜欢 / 取消喜欢」动作（目前只实测了网易云音乐的 `com.netease.cloudmusic.STAR`）；拖动进度条时也由它调用当前会话的 `seekTo(position)`（网易云音乐已实测，拖动后播放位置会跟着目标走）：
+`dumpsys` 不给总时长、封面和喜欢状态；这些系统自己拿得到（锁屏媒体控件上有）。`bridge/Bridge.java` 会被编译成约 15 KB 的 `classes.dex`，推送到 `/data/local/tmp/deckbridge.dex`，通过 `app_process` 以 shell 身份运行一次，直接读 `MediaMetadata`，并支持发喜欢动作与 `seekTo`：
 
 ```bash
-adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --json   # 时长 / 封面 / 喜欢状态
-adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --like   # 切换当前曲目的喜欢
-adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --seek 60000   # 跳到 60 秒（目标以毫秒计，范围由 App 的时长决定）
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --json        # 时长 / 封面 / 喜欢状态
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --like        # 切换当前曲目的喜欢（已测：网易云）
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --seek 60000  # 跳到 60 秒（毫秒，已测：网易云）
 ```
 
-跑完就退出，不留进程、不装包、不给权限。桥接起不来时会自动退回"无封面、无进度条、无爱心"，不影响播放控制。
+跑完就退出，不留进程、不装包、不授予常驻权限。桥接不可用时，界面自动退回“占位封面、无进度时长、无爱心、进度条不可拖”，播放 / 音量 / 切歌不受影响。
 
 ---
 
-## 配置（便携模式）
+## 配置
 
-配置就在 exe 同目录的 `config.ini`，改完重启生效；界面里的设置面板改的是同一份文件。
+配置就在 exe 同目录的 `config.ini`；界面里的设置面板写的是同一份文件（设置保存后立即生效）。
 
 ```ini
 [adb]
 path =            ; 留空 = 先找 exe 同目录 adb\adb.exe，再找 PATH
-serial =          ; 无线调试地址；留空 = 自动选第一个在线设备
+serial =          ; 无线调试地址；留空 = 不自动乱找，启动停在设置页
 discover = true   ; 点「发现」时是否用 mDNS 找无线调试端口（后台绝不自动扫）
 poll_ms = 500     ; 轮询间隔
 
 [window]
 always_on_top = true
 snap = true       ; 拖到边缘 18px 内吸附
-autohide = true   ; 吸附后鼠标离开自动缩进去，只露一条边
+autohide = true   ; 吸附后鼠标离开自动缩进屏幕，只露一条边
 lang = auto       ; auto / zh / en
 accent = cover    ; cover = 跟封面主色；也可以写 #ff375f
 
@@ -153,9 +202,9 @@ accent = cover    ; cover = 跟封面主色；也可以写 #ff375f
 autostart = false
 
 [call]
-enabled = true        ; 来电时弹接听/拒接
+enabled = true        ; 来电时弹接听 / 拒接
 auto_answer = false   ; 自动接听
-answer_delay = 3      ; 自动接听前等几秒
+answer_delay = 3      ; 自动接听前等待秒数
 quiet = true          ; 通话期间勿扰，挂断还原
 pop_center = false    ; 来电时窗口跳到屏幕中央偏下
 ```
@@ -164,7 +213,7 @@ pop_center = false    ; 来电时窗口跳到屏幕中央偏下
 
 ## 构建
 
-需要：Rust（`x86_64-pc-windows-gnu` target）、Node 18+、pnpm、LLVM-MinGW（提供 `dlltool`/`windres`）、JDK + Android build-tools（只在重新编译 `bridge/Bridge.java` 时需要）。
+需要：Rust（`x86_64-pc-windows-gnu` target）、Node 18+、pnpm、LLVM-MinGW（`dlltool` / `windres`）、JDK + Android build-tools（仅重新编译 `bridge/Bridge.java` 时需要）。
 
 ```bash
 # 前端
@@ -173,40 +222,84 @@ pnpm install && pnpm exec vite build
 # 后端（debug）
 cargo build --target x86_64-pc-windows-gnu -p androidmusicdeck
 
-# 便携包（exe + WebView2Loader + adb + bridge）
+# 发布 + 便携包（exe + WebView2Loader + adb + bridge）
+cargo build --release --target x86_64-pc-windows-gnu -p androidmusicdeck
 bash tools/package.sh
 ```
 
-桥接程序（改了 Java 才需要重跑）：
+修改桥接 Java 后重新生成 dex：
 
 ```bash
-javac -source 8 -target 8 -d bridge/out bridge/Bridge.java
-d8 --lib $ANDROID_HOME/platforms/android-34/android.jar --output bridge/out bridge/out/Bridge.class
+javac --release 11 -encoding UTF-8 -d bridge/out bridge/Bridge.java
+d8 --lib $ANDROID_HOME/platforms/android-34/android.jar --output bridge/out bridge/out/com/deck/Bridge.class
 ```
 
 ---
 
-## 踩过的坑（挑几条最容易复现的）
+## 踩过的坑
 
-1. **`cmd media_session volume --set` 是静默无效的**：打印 `will set volume to index=90`、返回 0，但 `--get` 还是原值。只能用 `input keyevent 24/25`，实测每档 ±10。
-2. **`dumpsys media_session` 里有多段 `MediaSession` 记录**，第一个 block 常常没有状态甚至属于别的 App；要取 `Media button session` / `active=true` 那段，且 `state=PlaybackState` 必须限定在同一 block 里搜。
-3. **`metadata: size=11, description=歌名, 艺人, null`** —— 这是各家把三元组塞进 description 的常见形态，`size` 表示再有几个 key-value 行，但 shell 没有权限读那些 key。想拿 `DURATION` / `ALBUM_ART` / `USER_RATING` 只能走桥接。
-4. **透明无边框窗口 + 大 box-shadow = 白底上一圈直角黑边**：窗口尺寸等于卡片尺寸时，外发光会被窗体边缘切出硬边。只留 1px 描边 + 极淡投影。
-5. **`position` 是"上报时刻"的位置**，要靠 `/proc/uptime` 和 `updated` 换算成"现在播到哪"；暂停时不能继续外推，否则会算出 `3:53 / 3:53`。
-6. **`app_process` 的首行必须是纯 JSON**：`System.out.println` 之外任何 stderr 噪声都会污染解析，落库时按"第一行能 `JSON.parse` 的就用它"。
-7. **Tauri 命令返回的是手写 view 结构体**：新增配置项只加进 `Config` 不够，不同步加进 `CfgView` 就会出现"改了配置但界面永远读不到"。
-8. **`adb shell` 里多条命令用 `;` 拼**，输出用 `echo @@VOL@@` 这类分隔符切开，比开三次进程快 3 倍。
+更多见 [docs/DEVLOG.md](docs/DEVLOG.md)。
 
-更多细节见 [`docs/`](docs/)：`PRD.md`（设计取舍）、`ARCHITECTURE.md`（模块与数据流）、`FEATURES.md`（功能清单与验收）、`poc-media-bridge.md`（桥接可行性验证）。
+1. **`cmd media_session volume --set` 静默无效** → 只能 `input keyevent 24/25`。
+2. **`dumpsys media_session` 首段常常不是活跃会话** → 必须找 `Media button session` / `active=true` 并在同 block 内匹配。
+3. **`metadata: description=歌名, 艺人, null` 只是摘要** → 时长 / 封面 / `USER_RATING` 要从桥接读。
+4. **进度条拖动**：一开始以为 `cmd media_session` 没有 seek 就永远做不了 → 通过桥接反射 `ISessionController$Stub$Proxy.seekTo` 打通；抓 Binder 时要注意 `seekTo(long)` 与 `seekTo(String,long)` 两个重载。
+5. **`position` 是上报时刻位置** → 需要 `updated` + `/proc/uptime` 外推；暂停不要外推。
+6. **Tauri `CfgView` 容易漏字段** → 新配置记得手动同步返回结构体。
+7. **离线不能狂探**：后台反复 `adb connect` / mDNS 会弹 cmd 黑框、耗电又吓人 → 离线时只睡觉，连接完全交给用户手动触发。
+8. **圆角要同心**：外圆角 20、内边距 12，封面圆角 10；按钮加 `flex: 0 0 auto` 才不会被压扁；透明窗体别用大范围 `box-shadow`。
+
+---
+
+## 接下来的开发路线
+
+> 以下是**计划中 / 探索中**的方向，不是已经完成的功能。具体顺序会随实测结果调整。更细的技术拆解见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+
+### 🥇 优先：适配更多音乐 App
+
+现在的底层是标准 `MediaSession + ADB`，但「喜欢」「拖动进度条」「读封面 / 时长」这些最好用的功能目前只在 **网易云音乐**上完成了真机验证。接下来想做成一个真正的多播放器控制器：
+
+- **首批目标**：QQ 音乐、酷狗音乐、酷我音乐、Spotify、Apple Music（若 Android 端会话可读）、小米音乐 / 本地播放器
+- 做一张 **App × 能力矩阵**：能读标题 / 封面 / 时长？能 seek？能喜欢？能调倍速？不支持时自动隐藏对应按钮，而不是报错
+- 把播放器差异收进 **适配层**：标准动作优先，App 私有动作作为可选适配器；针对不同 ROM / 播放器提供回退
+- 欢迎带着「手机型号 + ROM + App 版本 + 现象 + `dumpsys media_session` 输出」来开 issue，这比盲猜协议快十倍
+
+### 🎧 听书场景
+
+有声书、播客、相声、课程跟音乐不一样：**一集可能几小时、按章节走、经常需要倍速和定时停止**。接下来会专门考虑听书软件（如喜马拉雅、番茄畅听、微信读书等，具体以实际会话能力为准）：
+
+- 超长音频的进度 / 时长格式化与拖动，避免 UI 被大数字撑坏
+- 按章节目录 / 上一章 / 下一章（若 App 暴露了对应动作）
+- 记忆播放位置、续播反馈
+- 考虑睡眠定时 / 播完停止这类听书友好功能（探索中）
+
+### ⏩ 倍速选项
+
+听书和播客的刚需，也适合音乐/长音频：
+
+- 在卡片上加简洁的倍速入口，可选 `0.75× / 1.0× / 1.25× / 1.5× / 2.0×`（先做预设，再考虑细粒度滑杆）
+- 先探查各播放器的 `PlaybackState` 速度字段与可用控制接口，再决定用系统标准接口还是 App 专属动作
+- 优先保证：**能读到当前倍速、可切换、切歌/换 App 后状态正确回落**；不支持的 App 自动隐藏该入口
+
+### 其它想法池
+
+- 播放队列 / 收藏歌单的只读展示（取决于 App 是否往 MediaSession 填 queue）
+- 蓝牙耳机左右 / 充电仓电量（取决于厂商是否公开广播协议）
+- 更安静省资源的状态检测、依赖注入式测试与更完整的跨播放器测试矩阵
+- 也欢迎大家直接提 issue 投需求 —— 好用、做得到，就排进路线图
 
 ---
 
 ## 状态
 
-- ✅ 媒体控制、进度条拖动 seek、喜欢/取消喜欢、设备状态、来电、贴边隐藏、托盘、多设备、中英双语 —— 已在 Xiaomi 15 (HyperOS 2 / Android 15) 上实测（seek 与喜欢目前只测了网易云音乐）
-- 🟡 其它 ROM：协议层一样，但蓝牙编码名、勿扰开关、`app_process` 的 SELinux 策略各家不同，欢迎贴日志
-- ⬜ 播放列表 / 队列、耳机电量 —— 见上文"做不到什么"
+- ✅ 媒体控制、**进度条拖动 seek**、喜欢 / 取消喜欢、封面 / 时长、设备状态、来电、贴边隐藏、托盘、多设备、中英双语 —— 已在 Xiaomi 15 (HyperOS 2 / Android 15) 上真机验证
+- 🟡 其它播放器 / 其它 ROM：核心协议通用，但喜欢的私有动作、seek、LDAC 名称、勿扰开关、`app_process` 的 SELinux 策略可能不同；正在推进适配（见上）
+- ⬜ 听书场景增强、倍速控制、更多音乐 App 适配 —— **Roadmap，下一步重点**
 
 ## License
 
-GPL-3.0
+[GPL-3.0](LICENSE)
+
+---
+
+<p align="center"><sub>如果这只小卡片让你的桌面顺手了一点，欢迎点个 Star ⭐；也欢迎来 issue 里说说你用的手机、ROM 和音乐 App。</sub></p>
