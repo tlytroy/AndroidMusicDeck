@@ -1,5 +1,7 @@
 # PoC：无线 ADB 能否直接拿到系统媒体控件里的封面与精确进度
 
+> **历史探测记录（2026-12-10，v0.1 阶段；只描述当时这条路是否可行）**：当时“`dumpsys` / 普通 shell 看不到元数据”促成了后来的 `app_process` 桥接；封面、时长、`USER_RATING` 和 `seekTo` 已在 v0.6.x 打通。文中的限制不等于所有播放器都如此，也不要把它当成 Android 的能力上限；最新状态见 [README](../README.md) 与 [ROADMAP](ROADMAP.md)。
+>
 > 目的：只做可行性验证，不改播放器代码。
 > 约束：不装 APK、不 Root、不在手机常驻服务、只允许往 `/data/local/tmp` 推临时文件。
 >

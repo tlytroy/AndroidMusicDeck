@@ -1,5 +1,7 @@
 # PRD · AndroidMusicDeck v0.1
 
+> **历史文档（v0.1 草稿，2026-12-10）**：这里的版本范围和“明确排除”是当时第一版的范围决定，不是跨播放器的永久否定结论。后来已新增来电、四边贴边隐藏、封面 / 时长 / 红心、进度条拖动 (v0.6.3)、离线静默等。歌词 / 歌单队列 / 播放顺序 / 收藏目前只在网易云上未实现，以后换播放器仍可能可行；最新功能与路线见 [README](../README.md)、[FEATURES.md](FEATURES.md)、[ROADMAP.md](ROADMAP.md)。
+>
 > 版本：v0.1-draft2（2026-12-10）
 > 变更：把「手机本机状态」（电量 / 音频输出 / 网络）正式纳入 v0.1 功能范围；耳机电量明确排除。
 > 前置证据：`docs/poc-media-bridge.md`、`docs/poc-system-info.md`、`docs/poc-earbud-battery.md`（本文所有"能做/不能做"的判断都来自这三份实测，不再重复验证）。

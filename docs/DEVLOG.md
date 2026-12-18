@@ -55,6 +55,8 @@
 | 播放队列 / 播放顺序 | ⚠️ 某些 App 的 queue 不通过 shell 可读接口暴露 | 仍属探索项，不保证通用 |
 
 > 这一段的关键教训：**“ADB 默认命令做不到”不等于“Android 上做不到”**。`cmd media_session` 只是很薄的一层封装，而系统的 MediaSession 本身拥有完整元数据和控制器。
+>
+> 同样要记住：**“某个 App 没暴露”不等于“所有播放器都不行”**。本仓库里所有“读不到 / 暂不支持”的记录，只对应当时实测的 App、版本、ROM 和机型；换播放器以后必须重新探测，可行就适配，不能拿旧印象把新可能封死。
 
 ## 3. v0.2.0：从“能用”变成“顺眼”
 
@@ -195,11 +197,37 @@ README 曾经很诚实地写着“进度条 / 封面做不出来”，原因是�
 - **为什么失败要优雅降级**：`app_process` 可能被某些 ROM 的 SELinux 拦、网易云的私有动作不代表其它 App；所以桥接是可选增强，基础控制永远可用
 - **为什么 UI 反复迭代这么久**：桌面小组件是每天要看几十次的东西，对齐、圆角、字重、强调色、边缘反光差一两像素，观感差很远；好在现在有截图与自动化拖拽验证，迭代成本已经降下来了
 
-## 13. 当前状态（2026-12-18）
+## 13. 2026-12-18 调研：切换媒体输出（只读探针，未开发）
+
+用户问：手机下拉媒体控件里的“输出为手机 / 耳机”能不能以后做进卡片？要求先只验证可行性，不开发、不动 App。
+
+**先厘清概念**：这是 Android 系统媒体路由（`MediaRouter2` / `MediaRouterService`）的能力，不是 `MediaSession` 的 transport；AOSP / 各 OEM 的系统媒体控件或控制中心通常都有输出切换，小米的入口不是独有功能。
+
+**只读验证（全部临时 `app_process` 反射探针，已清理手机上的临时 dex，未改 App 源码）**：
+
+- 手机：Xiaomi 15 (dada)，`ro.build.version.release=17`，SDK=37，OS4.0；`media_router` 服务存在
+- `dumpsys media_router`：当前 `SYSTEM_SESSION` 选中 `REDMI Clip Neo`（`BLUETOOTH_A2DP`）；transferable 路由是 `手机`（`BUILTIN_SPEAKER`）
+- `com.android.shell` 的 granted 权限包含 `MEDIA_ROUTING_CONTROL`、`MODIFY_AUDIO_ROUTING`、`MODIFY_AUDIO_SETTINGS_PRIVILEGED`、`BLUETOOTH_PRIVILEGED`、`BLUETOOTH_CONNECT`
+- 用 `IMediaRouterService$Stub$Proxy` 以包名 `com.android.shell` 调用：`getSystemRoutes` 成功返回两条 `MediaRoute2Info`（REDMI Clip Neo = BLUETOOTH_A2DP、手机 = BUILTIN_SPEAKER）；`getSystemSessionInfo()` 成功返回 `SYSTEM_SESSION` 的 selected / transferable；用包名 `android` 会报 `callerPackageName does not match calling uid`
+- `MediaRouter2.getInstance(Context)` 公共 API 路线：系统上下文包名是 `android`，与 app_process 的 uid 2000 不匹配；改用 shell 包名的 Context 又出现 NPE，尚未解决
+- 代理上能看到写接口 `transferToRouteWithRouter2` / `transferToRouteWithManager` / `selectRouteWith*` / `showMediaOutputSwitcherWith*`，但需要实现并注册 `IMediaRouter2` / `IMediaRouter2Manager` 回调；**真正切换未验证，也没有调用任何切换接口**
+
+**结论**：只读路由能力已验证通过，实际切换仍需后续 R&D；用户决定留作下一步开发，本次只更新文档、不开发。
+
+**当前明确未实现、且不能外推到所有播放器的项目**：
+
+- 歌词正文：网易云当前会话的 `MediaMetadata` 没有歌词文本，`lyric` 自定义动作只是入口；其它播放器未测
+- 歌单 / 播放队列：此前 `QueueProbe` 对网易云的 `getQueue()` 返回空；其它播放器未测
+- 播放顺序 / 循环模式：只见到 `播放模式` / `播放倍速` 自定义动作名，extras 与当前模式未解析、未验证切换；其它播放器未测
+- 收藏：只看到 `收藏` 自定义动作名，未适配；和 `喜欢` 是不同动作；其它播放器未测
+
+## 14. 当前状态（2026-12-18）
 
 - 最新版本：**v0.6.3**
 - 已验证设备：Xiaomi 15 / HyperOS 2 / Android 15；音乐 App：网易云音乐
 - GitHub：<https://github.com/tlytroy/AndroidMusicDeck>
 - 已发布资产：`AndroidMusicDeck-v0.6.3-win64.zip`
 - 桌面最终版位置：`D:\AndroidMusicDeck\`
-- 下一步方向：见 [ROADMAP.md](ROADMAP.md)
+- **下一步（尚未开发，仅只读可行性通过）**：切换手机音频输出到蓝牙耳机 / 手机扬声器，见 [ROADMAP.md](ROADMAP.md) 第 1 节
+- 歌词 / 歌单队列 / 播放顺序 / 收藏：当前在网易云上未实现，仅记录本次实测范围；以后换播放器需要重新验证，可行就适配
+- 完整路线与结论边界见 [ROADMAP.md](ROADMAP.md)；使用说明与未实现清单见 [README.md](../README.md)
