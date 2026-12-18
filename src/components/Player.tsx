@@ -1,4 +1,11 @@
-import { memo, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { DeviceStatus, ExtraInfo, Snapshot } from "../types";
 import { codecLine, routeFull, routeName } from "../types";
@@ -63,9 +70,11 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
   const lived =
     now.position_ms +
     (now.playing ? Math.max(0, snap.uptime_ms - now.updated_ms) * (now.speed || 1) : 0);
-  const position = duration > 0 ? Math.min(duration, Math.max(0, lived)) : 0;
-  const pct = duration > 0 ? Math.min(100, (position / duration) * 100) : 0;
   const hasTrack = Boolean(now.title);
+  const inCall = callEnabled && (snap.call?.state ?? 0) > 0;
+  const seekSupported = hasTrack && duration > 0 && online && matched !== null && !inCall;
+  const clampPos = (ms: number) => Math.min(duration, Math.max(0, ms));
+  const realPos = duration > 0 ? clampPos(lived) : Math.max(0, lived);
 
   // ===== 喜欢（目前只有网易云有可靠信号：liked 为 boolean 时才显示爱心） =====
   const [likePending, setLikePending] = useState<{ key: string; target: boolean } | null>(null);
@@ -108,6 +117,136 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
         likeToken.current = null;
         setLikeInFlight(false);
       }
+    }
+  };
+
+  // ===== 进度条拖动：本地预览 + 松手只发一次 seek；快照确认前保留乐观位置 =====
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const seekSeq = useRef(0);
+  const seekBusyRef = useRef(false);
+  const [dragMs, setDragMs] = useState<number | null>(null);
+  const [seekPending, setSeekPending] = useState<{
+    key: string;
+    target: number;
+    at: number;
+  } | null>(null);
+
+  // 换歌：清掉上一首的拖动/乐观定位
+  useEffect(() => {
+    seekSeq.current += 1;
+    seekBusyRef.current = false;
+    setDragMs(null);
+    setSeekPending(null);
+  }, [trackKey]);
+
+  let shownPos = realPos;
+  if (dragMs !== null && duration > 0) {
+    shownPos = clampPos(dragMs);
+  } else if (seekPending && seekPending.key === trackKey && duration > 0) {
+    const extraMs = now.playing
+      ? Math.max(0, performance.now() - seekPending.at) * (now.speed || 1)
+      : 0;
+    shownPos = clampPos(seekPending.target + extraMs);
+  }
+  const position = shownPos;
+  const pct = duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0;
+  const dragging = dragMs !== null;
+
+  // 新快照和乐观位置对上了就退场；一直对不上，5 秒后回到真实位置
+  useEffect(() => {
+    if (!seekPending) return;
+    if (seekPending.key !== trackKey || duration <= 0) {
+      setSeekPending(null);
+      return;
+    }
+    const predicted = Math.min(
+      duration,
+      Math.max(
+        0,
+        seekPending.target +
+          (now.playing ? Math.max(0, performance.now() - seekPending.at) * (now.speed || 1) : 0),
+      ),
+    );
+    if (Math.abs(lived - predicted) <= 1500) {
+      setSeekPending(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSeekPending((p) => (p === seekPending ? null : p));
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [snap, seekPending, trackKey, duration, lived, now.playing, now.speed]);
+
+  const runSeek = async (ms: number) => {
+    if (!seekSupported || seekBusyRef.current) return;
+    const target = Math.round(clampPos(ms));
+    const seq = ++seekSeq.current;
+    seekBusyRef.current = true;
+    setSeekPending({ key: trackKey, target, at: performance.now() });
+    try {
+      await invoke<string>("seek", { position: target });
+    } catch (e) {
+      if (seq === seekSeq.current) {
+        setSeekPending(null);
+        void invoke("client_error", { msg: `seek failed: ${String(e)}` }).catch(() => {});
+      }
+    } finally {
+      if (seq === seekSeq.current) seekBusyRef.current = false;
+    }
+  };
+
+  const msFromX = (clientX: number) => {
+    const el = barRef.current;
+    if (!el || duration <= 0) return 0;
+    const r = el.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - r.left) / Math.max(1, r.width)));
+    return Math.round(ratio * duration);
+  };
+  const onBarDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!seekSupported || seekBusyRef.current || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* 指针已释放等情况忽略，后续 move/up 仍可工作 */
+    }
+    setDragMs(msFromX(e.clientX));
+  };
+  const onBarMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragMs === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragMs(msFromX(e.clientX));
+  };
+  const onBarUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (dragMs === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const finalMs = msFromX(e.clientX);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* 同上 */
+    }
+    setDragMs(null);
+    void runSeek(finalMs);
+  };
+  const onBarCancel = () => {
+    if (dragMs !== null) setDragMs(null);
+  };
+  const onBarKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!seekSupported || seekBusyRef.current) return;
+    const step = e.shiftKey ? 30000 : 5000;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      void runSeek(shownPos + (e.key === "ArrowRight" ? step : -step));
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      void runSeek(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      void runSeek(duration);
     }
   };
 
@@ -267,8 +406,28 @@ function Player({ snap, dock, device, online, hint, onAction, onVolume, callEnab
 
         {/* 进度行：左边细条，右边时间（总时长来自桥接程序） */}
         <div className="progress-row">
-          <div className="progress">
-            <i style={{ width: `${pct}%` }} />
+          <div
+            ref={barRef}
+            className={`progress ${seekSupported ? "is-seekable" : ""} ${dragging ? "is-dragging" : ""}`}
+            role={seekSupported ? "slider" : undefined}
+            tabIndex={seekSupported ? 0 : undefined}
+            aria-label={seekSupported ? t("player.seek") : undefined}
+            aria-valuemin={seekSupported ? 0 : undefined}
+            aria-valuemax={seekSupported ? Math.round(duration) : undefined}
+            aria-valuenow={seekSupported ? Math.round(shownPos) : undefined}
+            onPointerDown={onBarDown}
+            onPointerMove={onBarMove}
+            onPointerUp={onBarUp}
+            onPointerCancel={onBarCancel}
+            onKeyDown={onBarKey}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <span className="progress-track">
+              <i style={{ width: `${pct}%` }} />
+              {seekSupported && (
+                <b className="progress-thumb" style={{ left: `${pct}%` }} aria-hidden />
+              )}
+            </span>
           </div>
           <span className="progress-time">
             {duration > 0 ? `${fmt(position)} / ${fmt(duration)}` : ""}

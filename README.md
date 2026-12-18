@@ -21,9 +21,10 @@
 - **贴边不碍事**：四边磁吸，鼠标离开自动缩进屏幕，只留一根带把手的边
 - **来电能在电脑上接**：手机响铃时卡片秒变来电面板，绿色接听 / 红色拒接；挂断瞬间回到原样
 - **颜色跟着封面走**：播放键、进度条、音量条和点亮后的爱心，强调色默认从封面取主色，也能在设置里写死
+- **进度随手拖**：拖动底部进度条直接跳转播放位置，拖动时即时预览时间；也支持键盘 ←/→（5 秒）、Shift+←/→（30 秒）、Home/End
 - **离线安静待着**：启动没连上手机就把窗口停在设置页，后台不发 adb 请求、不反复扫 mDNS、不闪黑框；手点「发现」或保存地址后才连接，断线后也暂停后台查找
 
-已经不只是"上一首下一首"了：`v0.6.2` 的能力清单在下面。
+已经不只是"上一首下一首"了：`v0.6.3` 的能力清单在下面。
 
 ---
 
@@ -34,7 +35,7 @@
 | 播放控制 | 播放 / 暂停、上一首 / 下一首、手机音量调节（拖滑块或滚轮微调） |
 | 喜欢 | 爱心按钮：点一下喜欢 / 再点一下取消，红心状态跟随当前曲目刷新。**目前只测试了网易云音乐**，其他播放器未测试；不支持该动作的播放器不显示爱心 |
 | 曲目信息 | 标题、艺人、专辑、所属 App、播放/暂停/缓冲状态 |
-| 进度 | 实时播放位置 + 总时长，底部进度条（总时长来自桥接程序） |
+| 进度 | 实时播放位置 + 总时长，底部进度条可拖动跳转（点击/拖动，指针跟手；桥接程序调用 `seekTo`，网易云音乐已实测） |
 | 封面 | 播放器带专辑封面，同时作为卡片背景虚化铺底 |
 | 来电 | 来电弹出的接听 / 拒接面板、可选自动接听（带倒计时）、可选通话勿扰、来电时窗口跳中央 |
 | 设备状态 | 手机电量百分比、是否充电（有线 / 无线）、电池温度电压、机型 |
@@ -53,7 +54,6 @@
 
 | 需求 | 现状 | 原因 |
 |---|---|---|
-| 拖进度条到任意位置 | ❌ | `cmd media_session` 只有 `dispatch`（上一首/暂停/播放…），没有 seek 子命令；Binder 直连 `MediaController` 需要非 shell 权限 |
 | 读播放列表 / 队列 / 搜索 | ❌ | MediaSession 的 queue 需要 `MEDIA_CONTENT_CONTROL` 之外的额外权限，且各家 App 大量不填 |
 | 来电人姓名 | ❌ | 通讯录查询要 `READ_CONTACTS`；`telephony.registry` 只给号码 |
 | 单独调某个 App 的音量 | ❌ | shell 只有流级音量（`input keyevent 24/25`），没有 per-app 通道 |
@@ -119,11 +119,12 @@ cmd notification set_dnd on|off → 通话勿扰
 
 **3. 桥接补数（可选）**
 
-`dumpsys` 不给总时长、封面和喜欢状态，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个约 11 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION`、`ALBUM_ART` 和 `USER_RATING`，输出一段 JSON + PNG 到 stdout；点了爱心时，同一个桥接程序会给当前曲目发送「喜欢 / 取消喜欢」动作（目前只实测了网易云音乐的 `com.netease.cloudmusic.STAR`）：
+`dumpsys` 不给总时长、封面和喜欢状态，但系统自己拿得到（锁屏媒体控件上有）。做法是把一个约 11 KB 的 `classes.dex` push 到手机，用 `app_process` 在 **shell UID** 下跑一次，直接读 `MediaMetadata` 的 `DURATION`、`ALBUM_ART` 和 `USER_RATING`，输出一段 JSON + PNG 到 stdout；点了爱心时，同一个桥接程序会给当前曲目发送「喜欢 / 取消喜欢」动作（目前只实测了网易云音乐的 `com.netease.cloudmusic.STAR`）；拖动进度条时也由它调用当前会话的 `seekTo(position)`（网易云音乐已实测，拖动后播放位置会跟着目标走）：
 
 ```bash
 adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --json   # 时长 / 封面 / 喜欢状态
 adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --like   # 切换当前曲目的喜欢
+adb shell CLASSPATH=/data/local/tmp/deckbridge.dex app_process /system/bin com.deck.Bridge --seek 60000   # 跳到 60 秒（目标以毫秒计，范围由 App 的时长决定）
 ```
 
 跑完就退出，不留进程、不装包、不给权限。桥接起不来时会自动退回"无封面、无进度条、无爱心"，不影响播放控制。
@@ -202,9 +203,9 @@ d8 --lib $ANDROID_HOME/platforms/android-34/android.jar --output bridge/out brid
 
 ## 状态
 
-- ✅ 媒体控制、设备状态、来电、贴边隐藏、托盘、多设备、中英双语 —— 已在 Xiaomi 15 (HyperOS 2 / Android 15) 上实测
+- ✅ 媒体控制、进度条拖动 seek、喜欢/取消喜欢、设备状态、来电、贴边隐藏、托盘、多设备、中英双语 —— 已在 Xiaomi 15 (HyperOS 2 / Android 15) 上实测（seek 与喜欢目前只测了网易云音乐）
 - 🟡 其它 ROM：协议层一样，但蓝牙编码名、勿扰开关、`app_process` 的 SELinux 策略各家不同，欢迎贴日志
-- ⬜ 进度条拖动 seek、播放列表、耳机电量 —— 见上文"做不到什么"
+- ⬜ 播放列表 / 队列、耳机电量 —— 见上文"做不到什么"
 
 ## License
 

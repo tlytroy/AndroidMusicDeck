@@ -361,4 +361,24 @@ impl Adb {
         }
         Ok(json)
     }
+
+    /// 让当前活跃播放器跳到指定位置（毫秒）。
+    /// 走 ISessionController.seekTo，不依赖播放器自己提供 seek 自定义动作。
+    pub fn bridge_seek(&self, position_ms: u64) -> Result<String, String> {
+        let cmd = format!(
+            "CLASSPATH={} app_process /system/bin com.deck.Bridge --seek {}",
+            BRIDGE_DEX, position_ms
+        );
+        let text = self.shell(&cmd).map_err(|e| e.to_string())?;
+        let json = text
+            .lines()
+            .rev()
+            .find(|l| l.trim_start().starts_with('{'))
+            .map(|l| l.trim().to_string())
+            .ok_or_else(|| "桥接程序没有返回结果".to_string())?;
+        if !json.contains("\"ok\":true") {
+            return Err(json);
+        }
+        Ok(json)
+    }
 }

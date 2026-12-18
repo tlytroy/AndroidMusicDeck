@@ -122,6 +122,30 @@ async fn toggle_like(state: tauri::State<'_, Arc<AppState>>) -> Result<String, S
     r
 }
 
+/// 拖动进度条：让当前活跃播放器跳到 `position`（毫秒）。
+/// 桥接程序和「喜欢」共用同一个 dex；实际跳转结果以下一轮快照为准。
+#[tauri::command]
+async fn seek(
+    state: tauri::State<'_, Arc<AppState>>,
+    position: u64,
+) -> Result<String, String> {
+    if !state.online.load(Ordering::SeqCst) {
+        return Err("offline".into());
+    }
+    let st = state.inner().clone();
+    let r = blocking(move || {
+        let dex = config::exe_dir().join("bridge").join("classes.dex");
+        let adb = st.adb.lock().unwrap();
+        if !adb.bridge_push(&dex) {
+            return Err("桥接程序推送失败".to_string());
+        }
+        adb.bridge_seek(position)
+    })
+    .await?;
+    eprintln!("[seek] {position} -> {r:?}");
+    r
+}
+
 #[tauri::command]
 async fn connect(
     state: tauri::State<'_, Arc<AppState>>,
@@ -1063,6 +1087,7 @@ pub fn run() {
             dispatch,
             set_volume,
             toggle_like,
+            seek,
             connect,
             devices,
             reconnect,

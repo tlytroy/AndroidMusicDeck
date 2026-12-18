@@ -848,11 +848,27 @@ body,
 
 .progress {
   flex: 1 1 auto;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  position: relative;
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.progress.is-seekable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.progress-track {
+  position: relative;
+  display: block;
+  width: 100%;
   height: 3px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-  pointer-events: none;
 }
 
 .progress-time {
@@ -863,12 +879,46 @@ body,
   letter-spacing: 0.2px;
 }
 
-.progress > i {
+.progress-track > i {
   display: block;
   height: 100%;
   border-radius: 1px;
   background: var(--accent);
   transition: width 0.9s linear;
+  pointer-events: none;
+}
+
+.progress.is-dragging .progress-track > i {
+  transition: none;
+}
+
+.progress-thumb {
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.45),
+    0 0 0 2px rgba(0, 0, 0, 0.12);
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+  pointer-events: none;
+}
+
+.progress.is-seekable:hover .progress-thumb,
+.progress.is-dragging .progress-thumb,
+.progress.is-seekable:focus-visible .progress-thumb {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.progress.is-seekable:focus-visible {
+  outline: none;
 }
 
 /* ---------- 整卡封面背景 ---------- */
